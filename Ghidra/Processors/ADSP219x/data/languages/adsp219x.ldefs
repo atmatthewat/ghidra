@@ -10,6 +10,6 @@
             processorspec="adsp219x.pspec"
             id="ADSP219x:BE:24:default">
     <description>Analog Devices ADSP-219x 16-bit fixed-point DSP (ADSP-2191, 2195, 2196, 2199x)</description>
-    <compiler name="default" spec="adsp219x.cspec" id="default"/>
+    <compiler name="VisualDSP++" spec="adsp219x.cspec" id="default"/>
   </language>
 </language_definitions>

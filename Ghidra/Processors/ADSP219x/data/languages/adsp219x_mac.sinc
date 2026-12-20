@@ -28,9 +28,13 @@
 # Arithmetic helpers
 ################################################################
 
-# p = x * y, adjusted for the numeric format mode (branch-free: fractional mode shifts left one).  x and y are 6-byte extended operands.
+# p = x * y, adjusted for the numeric format mode (branch-free: fractional mode shifts left
+# one).  x and y are 6-byte extended operands.  The multiplier output is 32 bits wide and is
+# taken as signed whatever the operand formats, so an unsigned-by-unsigned product of 2^31 or
+# more is extended with ones.
 macro macProd(p, x, y) {
-	p = x * y;
+	local q:6 = x * y;
+	p = sext(q:4);
 	p = p << zext(M_MODE == 0);
 }
 
@@ -278,8 +282,9 @@ INSN: MacRF is b23_19=4 & b7_6=0 & bo=2 & MacRF {
 	build MacRF;
 }
 
-# Type 8: generate MAC status only (bits 7-0 = 0xaa)
-INSN: MacNone is b23_19=5 & b7_0=0xaa & MacNone {
+# Type 8: generate MAC status only (bits 7-0 = 0xaa).  AMF = 0 with the same low bits is
+# the plain register move "AR = AR" of the multifunction file.
+INSN: MacNone is b23_19=5 & amf!=0 & b7_0=0xaa & MacNone {
 	build MacNone;
 }
 

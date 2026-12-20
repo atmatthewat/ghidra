@@ -105,9 +105,10 @@ DstF74: is drgp=2 & G2F74 { build G2F74; }
 DstF74: is drgp=3 & G3F74 { build G3F74; }
 
 # ---- source group SRGP at bits 9-8, register at bits 3-0 (type 17) ----
-# A source narrower than 16 bits is read with its value extended to 16 bits.  The signed
-# short registers (MR2, SR2, and the shifter's SE and SB) are kept sign-extended in their
-# 16-bit storage, so reading them sign-extends.  The status, PX, page and stack-pointer
+# A source narrower than 16 bits is read with its value extended to 16 bits.  MR2 and SR2
+# are kept sign-extended in their 16-bit storage, so reading them sign-extends.  SE and SB
+# are 16-bit storage of which the shifter uses the low 8 and 5 bits; they read back as
+# written (see the core file's list of unclear points).  The status, PX, page and stack-pointer
 # registers are bit fields and addresses, kept zero-extended, and read as such: chapter 6
 # says a short source is "sign-extended" without distinguishing, but its own PX example
 # ("AY1 = PX: load lower 8 bits from PX in AY1") and the zero-fill rule for memory writes
@@ -237,11 +238,11 @@ INSN: "DM"^PostMod13 "=" d16 is (b23_14=0x01e & bit12=0 & imm8 & PostMod13) ;
 	*[dm]:2 PostMod13 = v;
 }
 
-INSN: "PM"^PostMod13 "=" d24^":24" is (b23_14=0x01f & bit12=0 & imm8 & PostMod13) ;
+INSN: "PM"^PostMod13PM "=" d24^":24" is (b23_14=0x01f & bit12=0 & imm8 & PostMod13PM) ;
 		(w2_23_20=0 & w2_hi8 & w2_11_8=0 & w2_lo8)
 		[ d24 = (w2_hi8 << 16) | (imm8 << 8) | w2_lo8; ] {
 	local v:3 = d24;
-	*[pm]:3 PostMod13 = v;
+	*[pm]:3 PostMod13PM = v;
 }
 
 ################################################################
@@ -301,36 +302,36 @@ INSN: "DM"^PreMod13 "=" RgR74 is b23_16=0x15 & ms15=0 & u14=0 & d12=1 & bit11=0 
 }
 
 # 24-bit PM reads: bits 23-8 to the register, bits 7-0 to PX
-INSN: RgW74 "=" "PM"^PostMod13 is b23_16=0x15 & ms15=1 & u14=1 & d12=0 & bit11=0 & bit10=0
-		& RgW74 & RgF74 & PostMod13 {
-	build PostMod13;
-	local w:3 = *[pm]:3 PostMod13;
+INSN: RgW74 "=" "PM"^PostMod13PM is b23_16=0x15 & ms15=1 & u14=1 & d12=0 & bit11=0 & bit10=0
+		& RgW74 & RgF74 & PostMod13PM {
+	build PostMod13PM;
+	local w:3 = *[pm]:3 PostMod13PM;
 	RgW74 = w(1);
 	build RgF74;
 	PX = zext(w:1);
 }
 
-INSN: RgW74 "=" "PM"^PreMod13 is b23_16=0x15 & ms15=1 & u14=0 & d12=0 & bit11=0 & bit10=0
-		& RgW74 & RgF74 & PreMod13 {
-	local w:3 = *[pm]:3 PreMod13;
+INSN: RgW74 "=" "PM"^PreMod13PM is b23_16=0x15 & ms15=1 & u14=0 & d12=0 & bit11=0 & bit10=0
+		& RgW74 & RgF74 & PreMod13PM {
+	local w:3 = *[pm]:3 PreMod13PM;
 	RgW74 = w(1);
 	build RgF74;
 	PX = zext(w:1);
 }
 
 # 24-bit PM writes: register:PX[7:0]
-INSN: "PM"^PostMod13 "=" RgR74 is b23_16=0x15 & ms15=1 & u14=1 & d12=1 & bit11=0 & bit10=0
-		& RgR74 & PostMod13 {
+INSN: "PM"^PostMod13PM "=" RgR74 is b23_16=0x15 & ms15=1 & u14=1 & d12=1 & bit11=0 & bit10=0
+		& RgR74 & PostMod13PM {
 	build RgR74;
 	local w:3 = (zext(RgR74) << 8) | zext(PX:1);
-	build PostMod13;
-	*[pm]:3 PostMod13 = w;
+	build PostMod13PM;
+	*[pm]:3 PostMod13PM = w;
 }
 
-INSN: "PM"^PreMod13 "=" RgR74 is b23_16=0x15 & ms15=1 & u14=0 & d12=1 & bit11=0 & bit10=0
-		& RgR74 & PreMod13 {
+INSN: "PM"^PreMod13PM "=" RgR74 is b23_16=0x15 & ms15=1 & u14=0 & d12=1 & bit11=0 & bit10=0
+		& RgR74 & PreMod13PM {
 	local w:3 = (zext(RgR74) << 8) | zext(PX:1);
-	*[pm]:3 PreMod13 = w;
+	*[pm]:3 PreMod13PM = w;
 }
 
 ################################################################

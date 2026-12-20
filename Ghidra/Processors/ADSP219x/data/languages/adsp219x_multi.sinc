@@ -24,7 +24,7 @@ Comp1: MacR1 is bit17=0 & MacR1 { build MacR1; }
 # leaves the low 8 bits in PX.
 ################################################################
 
-INSN: Comp1^"," dd "=" "DM"^PostModDM1^", "^pd "=" "PM"^PostModPM1
+INSN: Comp1^"," dd "=" "DM"^PostModDM1^"," pd "=" "PM"^PostModPM1
 		is b23_22=3 & Comp1 & dd & pd & PostModDM1 & PostModPM1 {
 	local dv:2 = *[dm]:2 PostModDM1;
 	local pv:3 = *[pm]:3 PostModPM1;
@@ -35,7 +35,7 @@ INSN: Comp1^"," dd "=" "DM"^PostModDM1^", "^pd "=" "PM"^PostModPM1
 }
 
 # AMF = 0: dual memory read only
-INSN: dd "=" "DM"^PostModDM1^", "^pd "=" "PM"^PostModPM1
+INSN: dd "=" "DM"^PostModDM1^"," pd "=" "PM"^PostModPM1
 		is b23_22=3 & amf=0 & dd & pd & PostModDM1 & PostModPM1 {
 	local dv:2 = *[dm]:2 PostModDM1;
 	local pv:3 = *[pm]:3 PostModPM1;

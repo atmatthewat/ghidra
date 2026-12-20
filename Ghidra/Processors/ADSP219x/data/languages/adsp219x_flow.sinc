@@ -143,13 +143,13 @@ INSN: "IF" Cond "JUMP" Rel13Addr is b23_18=6 & bit17=0 & Cond & Rel13Addr {
 INSN: "JUMP" Rel13Addr is b23_18=6 & bit17=0 & cond=15 & Rel13Addr {
 	goto Rel13Addr;
 }
-INSN: "IF" Cond "JUMP" Rel13Addr "(DB)" is b23_18=6 & bit17=1 & Cond & Rel13Addr {
+:"IF" Cond "JUMP" Rel13Addr "(DB)" is b23_18=6 & bit17=1 & Cond & Rel13Addr {
 	build Cond;
 	local c:1 = Cond;
 	delayslot(4);
 	if (c != 0) goto Rel13Addr;
 }
-INSN: "JUMP" Rel13Addr "(DB)" is b23_18=6 & bit17=1 & cond=15 & Rel13Addr {
+:"JUMP" Rel13Addr "(DB)" is b23_18=6 & bit17=1 & cond=15 & Rel13Addr {
 	delayslot(4);
 	goto Rel13Addr;
 }
@@ -161,7 +161,7 @@ INSN: "JUMP" Rel13Addr "(DB)" is b23_18=6 & bit17=1 & cond=15 & Rel13Addr {
 INSN: "JUMP" Rel16Addr is b23_18=7 & bit3=0 & bit2=0 & Rel16Addr {
 	goto Rel16Addr;
 }
-INSN: "JUMP" Rel16Addr "(DB)" is b23_18=7 & bit3=1 & bit2=0 & Rel16Addr {
+:"JUMP" Rel16Addr "(DB)" is b23_18=7 & bit3=1 & bit2=0 & Rel16Addr {
 	delayslot(4);
 	goto Rel16Addr;
 }
@@ -169,7 +169,7 @@ INSN: "CALL" Rel16Addr is b23_18=7 & bit3=0 & bit2=1 & Rel16Addr & Ret1 {
 	pushPC(Ret1);
 	call Rel16Addr;
 }
-INSN: "CALL" Rel16Addr "(DB)" is b23_18=7 & bit3=1 & bit2=1 & Rel16Addr & Ret3 {
+:"CALL" Rel16Addr "(DB)" is b23_18=7 & bit3=1 & bit2=1 & Rel16Addr & Ret3 {
 	delayslot(4);
 	pushPC(Ret3);
 	call Rel16Addr;
@@ -199,7 +199,7 @@ INSN: "CALL" IndAddr is b23_16=0x0b & bit15=0 & bit14=1 & bit12=0 & b11_8=0 & co
 	pushPC(Ret1);
 	call [IndAddr];
 }
-INSN: "IF" Cond7_4 "JUMP" IndAddr "(DB)" is b23_16=0x0b & bit15=1 & bit14=0 & bit12=0 & b11_8=0 & Cond7_4 & IndAddr & b1_0=0 {
+:"IF" Cond7_4 "JUMP" IndAddr "(DB)" is b23_16=0x0b & bit15=1 & bit14=0 & bit12=0 & b11_8=0 & Cond7_4 & IndAddr & b1_0=0 {
 	build Cond7_4;
 	local c:1 = Cond7_4;
 	local t:3 = IndAddr;
@@ -208,12 +208,12 @@ INSN: "IF" Cond7_4 "JUMP" IndAddr "(DB)" is b23_16=0x0b & bit15=1 & bit14=0 & bi
 	goto [t];
 	<skip>
 }
-INSN: "JUMP" IndAddr "(DB)" is b23_16=0x0b & bit15=1 & bit14=0 & bit12=0 & b11_8=0 & cond7_4=15 & IndAddr & b1_0=0 {
+:"JUMP" IndAddr "(DB)" is b23_16=0x0b & bit15=1 & bit14=0 & bit12=0 & b11_8=0 & cond7_4=15 & IndAddr & b1_0=0 {
 	local t:3 = IndAddr;
 	delayslot(4);
 	goto [t];
 }
-INSN: "IF" Cond7_4 "CALL" IndAddr "(DB)" is b23_16=0x0b & bit15=1 & bit14=1 & bit12=0 & b11_8=0 & Cond7_4 & IndAddr & b1_0=0 & Ret3 {
+:"IF" Cond7_4 "CALL" IndAddr "(DB)" is b23_16=0x0b & bit15=1 & bit14=1 & bit12=0 & b11_8=0 & Cond7_4 & IndAddr & b1_0=0 & Ret3 {
 	build Cond7_4;
 	local c:1 = Cond7_4;
 	local t:3 = IndAddr;
@@ -223,7 +223,7 @@ INSN: "IF" Cond7_4 "CALL" IndAddr "(DB)" is b23_16=0x0b & bit15=1 & bit14=1 & bi
 	call [t];
 	<skip>
 }
-INSN: "CALL" IndAddr "(DB)" is b23_16=0x0b & bit15=1 & bit14=1 & bit12=0 & b11_8=0 & cond7_4=15 & IndAddr & b1_0=0 & Ret3 {
+:"CALL" IndAddr "(DB)" is b23_16=0x0b & bit15=1 & bit14=1 & bit12=0 & b11_8=0 & cond7_4=15 & IndAddr & b1_0=0 & Ret3 {
 	local t:3 = IndAddr;
 	delayslot(4);
 	pushPC(Ret3);
@@ -264,7 +264,7 @@ INSN: "RTS" is b23_16=0x0a & bit15=0 & bit14=0 & bit13=0 & b12_11=0 & b10_8=0 & 
 	popPC(r);
 	return [r];
 }
-INSN: "IF" Cond7_4 "RTS" "(DB)" is b23_16=0x0a & bit15=1 & bit14=0 & bit13=0 & b12_11=0 & b10_8=0 & Cond7_4 & b3_0=0 {
+:"IF" Cond7_4 "RTS" "(DB)" is b23_16=0x0a & bit15=1 & bit14=0 & bit13=0 & b12_11=0 & b10_8=0 & Cond7_4 & b3_0=0 {
 	build Cond7_4;
 	local c:1 = Cond7_4;
 	local r:3 = 0;
@@ -276,7 +276,7 @@ INSN: "IF" Cond7_4 "RTS" "(DB)" is b23_16=0x0a & bit15=1 & bit14=0 & bit13=0 & b
 	return [r];
 	<skip>
 }
-INSN: "RTS" "(DB)" is b23_16=0x0a & bit15=1 & bit14=0 & bit13=0 & b12_11=0 & b10_8=0 & cond7_4=15 & b3_0=0 {
+:"RTS" "(DB)" is b23_16=0x0a & bit15=1 & bit14=0 & bit13=0 & b12_11=0 & b10_8=0 & cond7_4=15 & b3_0=0 {
 	local r:3 = 0;
 	popPC(r);
 	delayslot(4);
@@ -297,7 +297,7 @@ INSN: "RTI" RtiSS is b23_16=0x0a & bit15=0 & bit14=1 & RtiSS & b12_11=0 & b10_8=
 	popStatus();
 	return [r];
 }
-INSN: "IF" Cond7_4 "RTI" "(DB)" RtiSS is b23_16=0x0a & bit15=1 & bit14=1 & RtiSS & b12_11=0 & b10_8=0 & Cond7_4 & b3_0=0 {
+:"IF" Cond7_4 "RTI" "(DB)" RtiSS is b23_16=0x0a & bit15=1 & bit14=1 & RtiSS & b12_11=0 & b10_8=0 & Cond7_4 & b3_0=0 {
 	build Cond7_4;
 	local c:1 = Cond7_4;
 	local r:3 = 0;
@@ -310,7 +310,7 @@ INSN: "IF" Cond7_4 "RTI" "(DB)" RtiSS is b23_16=0x0a & bit15=1 & bit14=1 & RtiSS
 	return [r];
 	<skip>
 }
-INSN: "RTI" "(DB)" RtiSS is b23_16=0x0a & bit15=1 & bit14=1 & RtiSS & b12_11=0 & b10_8=0 & cond7_4=15 & b3_0=0 {
+:"RTI" "(DB)" RtiSS is b23_16=0x0a & bit15=1 & bit14=1 & RtiSS & b12_11=0 & b10_8=0 & cond7_4=15 & b3_0=0 {
 	local r:3 = 0;
 	popPC(r);
 	popStatus();
@@ -554,26 +554,38 @@ INSN: "CLRINT" intbit is b23_16=0x07 & b15_8=0 & b7_6=0 & bit5=1 & bit4=0 & intb
 # Root constructors and the DO UNTIL loop end
 ################################################################
 
-# Address of the first instruction of the loop that ends at this instruction
-LoopTop: reloc is lpoff [ reloc = (inst_start - lpoff + 1) & 0xffffff; ] { export *[pm]:3 reloc; }
+# Every instruction is the root constructor wrapping INSN, followed by LoopTail, which is
+# empty unless a DO UNTIL has marked this address as the last instruction of its loop.
+# The delayed branches are root constructors of their own (delayslot belongs in a root
+# constructor); the processor does not allow them as the last instruction of a loop, so
+# they carry no loop-end logic.
 
-:^INSN is lpend=0 & INSN { build INSN; }
+# The loop-end marks are read through the copies this_end/this_term/this_off, which the root
+# constructor takes before INSN is parsed: a DO changes lpend/lpterm/lpoff while it is
+# parsed, and it may itself be the last instruction of an outer loop.
+
+# Address of the first instruction of the loop that ends at this instruction
+LoopTop: reloc is this_off [ reloc = (inst_start - this_off + 1) & 0xffffff; ] { export *[pm]:3 reloc; }
+
+LoopTail: is this_end=0 { }
 
 # Last instruction of a DO UNTIL CE loop.  After the instruction, the counter on top of the
 # loop counter stack (not CNTR) is decremented and tested: while it is above 0 execution
 # goes back to the top of the loop, otherwise the loop stacks are popped and execution falls
 # through to the next instruction.  CNTR = N therefore runs the loop N times.
-:^INSN is lpend=1 & lpterm=0 & LoopTop & INSN {
-	build INSN;
+LoopTail: is this_end=1 & this_term=0 & LoopTop {
 	LPC0 = LPC0 - 1;
 	if (LPC0 != 0) goto LoopTop;
 	popLoop();
 }
 
-# Last instruction of a DO UNTIL FOREVER loop: the counter on the stack is still
-# decremented but ignored, and execution always goes back to the top of the loop.
-:^INSN is lpend=1 & lpterm=1 & LoopTop & INSN {
-	build INSN;
-	LPC0 = LPC0 - 1;
+# Last instruction of a DO UNTIL FOREVER loop: the loop logic ignores the counter and
+# execution always goes back to the top of the loop.
+LoopTail: is this_end=1 & this_term=1 & LoopTop {
 	goto LoopTop;
+}
+
+:^INSN is INSN & LoopTail [ this_end = lpend; this_term = lpterm; this_off = lpoff; ] {
+	build INSN;
+	build LoopTail;
 }

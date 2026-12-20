@@ -3,16 +3,31 @@
 <processor_spec>
   <programcounter register="PC"/>
   <data_space space="dm"/>
+  <segmentop space="dm" userop="segment" farpointer="no">
+    <pcode>
+      <input name="base" size="2"/>
+      <input name="inner" size="2"/>
+      <output name="res" size="3"/>
+      <body><![CDATA[
+        res = (zext(base) << 16) | zext(inner);
+      ]]></body>
+    </pcode>
+    <constresolve>
+      <register name="DMPG1"/>
+    </constresolve>
+  </segmentop>
   <volatile outputop="write_volatile" inputop="read_volatile">
     <range space="io"/>
+    <range space="sysreg"/>
   </volatile>
   <context_data>
     <context_set space="pm">
       <set name="lpend" val="0"/>
     </context_set>
     <!-- Reset state assumed at every function entry: page 0, linear (non-circular) DAG
-         addressing, and the MSTAT modes off.  Code that changes any of these is still
-         decompiled with the values it sets. -->
+         addressing, and bit reversal, ALU saturation and the AV latch off.  Code that
+         changes any of these is still decompiled with the values it sets.  The multiplier
+         mode (M_MODE) is set by the compiler specification. -->
     <tracked_set space="pm">
       <set name="DMPG1" val="0"/>
       <set name="DMPG2" val="0"/>
@@ -29,12 +44,15 @@
       <set name="BIT_REV" val="0"/>
       <set name="AR_SAT" val="0"/>
       <set name="AV_LATCH" val="0"/>
-      <set name="M_MODE" val="0"/>
     </tracked_set>
   </context_data>
   <!-- Core interrupt vectors, 32 words apart from pm:0x000000 (hardware reference, table
        "Interrupt Priorities/Addresses").  Interrupts 4-15 are assigned to peripherals by
        the program.  The table moves to 0x010000 when SYSCR RMODE is set. -->
+  <register_data>
+    <!-- Pseudo-register: the flag pin levels sampled by the SWCOND condition -->
+    <register name="PF" volatile="true"/>
+  </register_data>
   <default_symbols>
     <symbol name="RESET" address="pm:0x000000" entry="true"/>
     <symbol name="POWER_DOWN" address="pm:0x000020" entry="true"/>

@@ -7,6 +7,7 @@
     <default_alignment value="1"/>
     <default_pointer_alignment value="1"/>
     <pointer_size value="2"/>
+    <char_size value="2"/>
     <wchar_size value="2"/>
     <short_size value="2"/>
     <integer_size value="2"/>
@@ -22,31 +23,48 @@
     <range space="io"/>
     <range space="sysreg"/>
   </global>
-  <!-- I4 is the stack pointer of the VisualDSP++ C run-time model; hand-written assembly
-       has no fixed convention.  The return address is on the hardware PC stack, whose top
-       entry is modelled as the register PCS0. -->
+  <!-- The C/C++ run-time model of VisualDSP++ for the ADSP-219x ("VisualDSP++ 3.5 C/C++
+       Compiler and Library Manual for ADSP-219x DSPs", chapter 1, "C/C++ Run-Time Model and
+       Environment").  I4 is the stack pointer and addresses the first free word of a stack
+       that grows towards lower addresses; I5 is the frame pointer.  The return address is
+       on the hardware PC stack, whose top entry is modelled as the register PCS0. -->
   <stackpointer register="I4" space="dm" growth="negative"/>
   <returnaddress>
     <register name="PCS0"/>
   </returnaddress>
+  <context_data>
+    <!-- Values compiled code relies on at every function entry: M5 is dedicated to -1
+         (a push is "DM(I4 += M5) = reg"), the multiplier runs in integer mode and CCODE
+         selects the ALU sign for SWCOND. -->
+    <tracked_set space="pm">
+      <set name="M5" val="0xffff"/>
+      <set name="M_MODE" val="1"/>
+      <set name="CCODE" val="8"/>
+    </tracked_set>
+  </context_data>
   <default_proto>
-    <prototype name="__asm" extrapop="0" stackshift="0">
+    <prototype name="__stdcall" extrapop="0" stackshift="0">
+      <!-- Arguments are pushed on the stack, the first at the lowest address.  A one-word
+           result is returned in AX1 and a two-word result in SR1:SR0. -->
       <input>
-        <pentry minsize="1" maxsize="2"><register name="AR"/></pentry>
-        <pentry minsize="1" maxsize="2"><register name="AX0"/></pentry>
-        <pentry minsize="1" maxsize="2"><register name="AX1"/></pentry>
-        <pentry minsize="1" maxsize="2"><register name="AY0"/></pentry>
-        <pentry minsize="1" maxsize="2"><register name="AY1"/></pentry>
+        <pentry minsize="1" maxsize="500" align="2">
+          <addr offset="2" space="stack"/>
+        </pentry>
       </input>
       <output>
-        <pentry minsize="1" maxsize="2"><register name="AR"/></pentry>
+        <pentry minsize="1" maxsize="2"><register name="AX1"/></pentry>
+        <!-- SR1:SR0, adjacent in the register space -->
+        <pentry minsize="3" maxsize="4"><addr space="register" offset="0x2a"/></pentry>
       </output>
       <unaffected>
-        <register name="I4"/>
-        <register name="DMPG1"/><register name="DMPG2"/><register name="IJPG"/><register name="IOPG"/>
+        <register name="I2"/><register name="I3"/><register name="I7"/>
+        <register name="M0"/><register name="M2"/><register name="M4"/>
+        <register name="I4"/><register name="I5"/><register name="M5"/>
+        <register name="DMPG1"/><register name="DMPG2"/><register name="CCODE"/>
         <register name="L0"/><register name="L1"/><register name="L2"/><register name="L3"/>
         <register name="L4"/><register name="L5"/><register name="L6"/><register name="L7"/>
-        <register name="BIT_REV"/><register name="AR_SAT"/><register name="AV_LATCH"/><register name="M_MODE"/>
+        <register name="SEC_REG"/><register name="SEC_DAG"/><register name="BIT_REV"/>
+        <register name="AR_SAT"/><register name="AV_LATCH"/><register name="M_MODE"/>
       </unaffected>
     </prototype>
   </default_proto>
