@@ -1,0 +1,297 @@
+# ADSP-219x multiplier/accumulator (MAC) instructions.
+#
+# Written from the "ADSP-219x DSP Instruction Set Reference", Revision 2.0: chapter 3
+# (multiplier instructions) and chapter 8 (AMF codes, XOP/YOP codes, opcode types 8, 9, 9a
+# and 25).
+#
+# Multiplier functions are AMF codes 1-15 (AMF 0 is NOP, 16-31 are ALU functions):
+#   1  X * Y (RND)        2  MR + X * Y (RND)    3  MR - X * Y (RND)
+#   4-7   X * Y           (SS, SU, US, UU)
+#   8-11  MR + X * Y      (SS, SU, US, UU)
+#   12-15 MR - X * Y      (SS, SU, US, UU)
+# Z = 0 selects MR (overflow flag MV), Z = 1 selects SR (overflow flag SV).  For the
+# accumulating functions the accumulator read is the result register.
+#
+# Arithmetic (chapter 3, "Data Format Options", "Rounding Modes", "Numeric Format Modes"):
+#   * Each operand is sign- or zero-extended per the format; RND treats both as signed.
+#   * Fractional mode (MSTAT M_MODE = 0) shifts the product left one bit; integer mode
+#     (M_MODE = 1) does not.
+#   * The product is added to or subtracted from the accumulator in a 40-bit adder.
+#   * RND adds 0x8000 (bit 15); when the low 16 bits of the sum are then 0 (the value
+#     before rounding had MR0 = 0x8000) and ICNTL BIASRND (bit 7) is 0, bit 16 is cleared
+#     (unbiased rounding).
+#   * The 40-bit result is stored sign-extended in the 48-bit MR or SR register.
+#   * MV (or SV) is set when the upper nine bits of the 40-bit result are not all equal,
+#     that is when the result does not fit in 32 signed bits.  No other flag changes.
+
+################################################################
+# Arithmetic helpers
+################################################################
+
+# p = x * y, adjusted for the numeric format mode (branch-free: fractional mode shifts left one).  x and y are 6-byte extended operands.
+macro macProd(p, x, y) {
+	p = x * y;
+	p = p << zext(M_MODE == 0);
+}
+
+# Round at bit 15, biased or unbiased per ICNTL BIASRND (bit 7).
+macro macRound(t) {
+	t = t + 0x8000;
+	local tie:1 = ((t & 0xffff) == 0) && ((ICNTL & 0x80) == 0);
+	local m:6 = zext(tie) << 16;
+	t = t & ~m;
+}
+
+# Set only the overflow flag f for the 40-bit result t (status-only form).
+macro macFlag(f, t) {
+	local r:6 = sext(t:5);
+	f = (sext(r:4) != r);
+}
+
+# Store the 40-bit result t (sign-extended) in d and set the overflow flag f.
+macro macFinish(d, f, t) {
+	local r:6 = sext(t:5);
+	d = r;
+	f = (sext(r:4) != r);
+}
+
+################################################################
+# Operand subtables
+################################################################
+
+# Result register (exports it) and its overflow flag
+MacD: "MR" is z18=0 { export MR; }
+MacD: "SR" is z18=1 { export SR; }
+MacF: is z18=0 { export MV; }
+MacF: is z18=1 { export SV; }
+# Accumulator, display only (the result register is read through MacD)
+MacA: "MR" is z18=0 { }
+MacA: "SR" is z18=1 { }
+
+# Format suffix for AMF 4-15
+MacFmt: " (SS)" is amf=4 | amf=8  | amf=12 { }
+MacFmt: " (SU)" is amf=5 | amf=9  | amf=13 { }
+MacFmt: " (US)" is amf=6 | amf=10 | amf=14 { }
+MacFmt: " (UU)" is amf=7 | amf=11 | amf=15 { }
+
+# X operand signed for RND, SS and SU; Y operand signed for RND, SS and US.
+# Each operand subtable exports the operand extended to 6 bytes.
+
+# x = XOP (restricted MAC x operand, bits 10-8)
+MacXs: mac_xop is (amf=1 | amf=2 | amf=3 | amf=4 | amf=5 | amf=8 | amf=9 | amf=12 | amf=13) & mac_xop {
+	local v:6 = sext(mac_xop); export v;
+}
+MacXs: mac_xop is (amf=6 | amf=7 | amf=10 | amf=11 | amf=14 | amf=15) & mac_xop {
+	local v:6 = zext(mac_xop); export v;
+}
+
+# y = YOP (restricted MAC y operand, bits 12-11; code 3 is the constant 0)
+MacYs: mac_yop is (amf=1 | amf=2 | amf=3 | amf=4 | amf=6 | amf=8 | amf=10 | amf=12 | amf=14) & mac_yop & yop!=3 {
+	local v:6 = sext(mac_yop); export v;
+}
+MacYs: mac_yop is (amf=5 | amf=7 | amf=9 | amf=11 | amf=13 | amf=15) & mac_yop & yop!=3 {
+	local v:6 = zext(mac_yop); export v;
+}
+MacYs: "0" is yop=3 { local v:6 = 0; export v; }
+
+# y = XOP again (type 9 squaring form)
+MacQs: mac_xop is (amf=1 | amf=2 | amf=3 | amf=4 | amf=6 | amf=8 | amf=10 | amf=12 | amf=14) & mac_xop {
+	local v:6 = sext(mac_xop); export v;
+}
+MacQs: mac_xop is (amf=5 | amf=7 | amf=9 | amf=11 | amf=13 | amf=15) & mac_xop {
+	local v:6 = zext(mac_xop); export v;
+}
+
+# x = XREG (type 9a register file, bits 11-8)
+MacXr: xreg is (amf=1 | amf=2 | amf=3 | amf=4 | amf=5 | amf=8 | amf=9 | amf=12 | amf=13) & xreg {
+	local v:6 = sext(xreg); export v;
+}
+MacXr: xreg is (amf=6 | amf=7 | amf=10 | amf=11 | amf=14 | amf=15) & xreg {
+	local v:6 = zext(xreg); export v;
+}
+
+# y = YREG (type 9a, bits 3-0), or 0 when bit 12 is set
+MacYr: yreg is (amf=1 | amf=2 | amf=3 | amf=4 | amf=6 | amf=8 | amf=10 | amf=12 | amf=14) & y0flag=0 & yreg {
+	local v:6 = sext(yreg); export v;
+}
+MacYr: yreg is (amf=5 | amf=7 | amf=9 | amf=11 | amf=13 | amf=15) & y0flag=0 & yreg {
+	local v:6 = zext(yreg); export v;
+}
+MacYr: "0" is y0flag=1 & b3_0=0 { local v:6 = 0; export v; }
+
+################################################################
+# Complete MAC statements
+################################################################
+
+# MacR: restricted operands with a Z bit (types 4, 8, 9).  Constrains amf, z18, mac_xop and
+# mac_yop only.  Prints the whole statement and performs it, flags and result included.
+
+MacR: MacD^" = 0" is amf=4 & xop=0 & yop=3 & MacD & MacF {
+	MacD = 0;
+	MacF = 0;
+}
+MacR: MacD^" = "^MacA^" (RND)" is amf=2 & xop=0 & yop=3 & MacD & MacA & MacF {
+	local t:6 = MacD;
+	macRound(t);
+	macFinish(MacD, MacF, t);
+}
+MacR: MacD^" = "^MacXs^" * "^MacYs^" (RND)" is amf=1 & MacD & MacF & MacXs & MacYs {
+	local t:6 = 0; macProd(t, MacXs, MacYs); macRound(t); macFinish(MacD, MacF, t);
+}
+MacR: MacD^" = "^MacA^" + "^MacXs^" * "^MacYs^" (RND)" is amf=2 & MacD & MacA & MacF & MacXs & MacYs {
+	local p:6 = 0; macProd(p, MacXs, MacYs); local t:6 = MacD + p; macRound(t); macFinish(MacD, MacF, t);
+}
+MacR: MacD^" = "^MacA^" - "^MacXs^" * "^MacYs^" (RND)" is amf=3 & MacD & MacA & MacF & MacXs & MacYs {
+	local p:6 = 0; macProd(p, MacXs, MacYs); local t:6 = MacD - p; macRound(t); macFinish(MacD, MacF, t);
+}
+MacR: MacD^" = "^MacXs^" * "^MacYs^MacFmt is (amf=4 | amf=5 | amf=6 | amf=7) & MacD & MacF & MacXs & MacYs & MacFmt {
+	local t:6 = 0; macProd(t, MacXs, MacYs); macFinish(MacD, MacF, t);
+}
+MacR: MacD^" = "^MacA^" + "^MacXs^" * "^MacYs^MacFmt is (amf=8 | amf=9 | amf=10 | amf=11) & MacD & MacA & MacF & MacXs & MacYs & MacFmt {
+	local p:6 = 0; macProd(p, MacXs, MacYs); local t:6 = MacD + p; macFinish(MacD, MacF, t);
+}
+MacR: MacD^" = "^MacA^" - "^MacXs^" * "^MacYs^MacFmt is (amf=12 | amf=13 | amf=14 | amf=15) & MacD & MacA & MacF & MacXs & MacYs & MacFmt {
+	local p:6 = 0; macProd(p, MacXs, MacYs); local t:6 = MacD - p; macFinish(MacD, MacF, t);
+}
+
+# MacR1: restricted operands, no Z bit (type 1); the result register is always MR.
+# Constrains amf, mac_xop and mac_yop only.
+
+MacR1: "MR = 0" is amf=4 & xop=0 & yop=3 {
+	MR = 0;
+	MV = 0;
+}
+MacR1: "MR = MR (RND)" is amf=2 & xop=0 & yop=3 {
+	local t:6 = MR;
+	macRound(t);
+	macFinish(MR, MV, t);
+}
+MacR1: "MR = "^MacXs^" * "^MacYs^" (RND)" is amf=1 & MacXs & MacYs {
+	local t:6 = 0; macProd(t, MacXs, MacYs); macRound(t); macFinish(MR, MV, t);
+}
+MacR1: "MR = MR + "^MacXs^" * "^MacYs^" (RND)" is amf=2 & MacXs & MacYs {
+	local p:6 = 0; macProd(p, MacXs, MacYs); local t:6 = MR + p; macRound(t); macFinish(MR, MV, t);
+}
+MacR1: "MR = MR - "^MacXs^" * "^MacYs^" (RND)" is amf=3 & MacXs & MacYs {
+	local p:6 = 0; macProd(p, MacXs, MacYs); local t:6 = MR - p; macRound(t); macFinish(MR, MV, t);
+}
+MacR1: "MR = "^MacXs^" * "^MacYs^MacFmt is (amf=4 | amf=5 | amf=6 | amf=7) & MacXs & MacYs & MacFmt {
+	local t:6 = 0; macProd(t, MacXs, MacYs); macFinish(MR, MV, t);
+}
+MacR1: "MR = MR + "^MacXs^" * "^MacYs^MacFmt is (amf=8 | amf=9 | amf=10 | amf=11) & MacXs & MacYs & MacFmt {
+	local p:6 = 0; macProd(p, MacXs, MacYs); local t:6 = MR + p; macFinish(MR, MV, t);
+}
+MacR1: "MR = MR - "^MacXs^" * "^MacYs^MacFmt is (amf=12 | amf=13 | amf=14 | amf=15) & MacXs & MacYs & MacFmt {
+	local p:6 = 0; macProd(p, MacXs, MacYs); local t:6 = MR - p; macFinish(MR, MV, t);
+}
+
+# MacSq: type 9 squaring form, XOP * XOP with a Z bit
+MacSq: MacD^" = "^MacXs^" * "^MacQs^" (RND)" is amf=1 & MacD & MacF & MacXs & MacQs {
+	local t:6 = 0; macProd(t, MacXs, MacQs); macRound(t); macFinish(MacD, MacF, t);
+}
+MacSq: MacD^" = "^MacA^" + "^MacXs^" * "^MacQs^" (RND)" is amf=2 & MacD & MacA & MacF & MacXs & MacQs {
+	local p:6 = 0; macProd(p, MacXs, MacQs); local t:6 = MacD + p; macRound(t); macFinish(MacD, MacF, t);
+}
+MacSq: MacD^" = "^MacA^" - "^MacXs^" * "^MacQs^" (RND)" is amf=3 & MacD & MacA & MacF & MacXs & MacQs {
+	local p:6 = 0; macProd(p, MacXs, MacQs); local t:6 = MacD - p; macRound(t); macFinish(MacD, MacF, t);
+}
+MacSq: MacD^" = "^MacXs^" * "^MacQs^MacFmt is (amf=4 | amf=5 | amf=6 | amf=7) & MacD & MacF & MacXs & MacQs & MacFmt {
+	local t:6 = 0; macProd(t, MacXs, MacQs); macFinish(MacD, MacF, t);
+}
+MacSq: MacD^" = "^MacA^" + "^MacXs^" * "^MacQs^MacFmt is (amf=8 | amf=9 | amf=10 | amf=11) & MacD & MacA & MacF & MacXs & MacQs & MacFmt {
+	local p:6 = 0; macProd(p, MacXs, MacQs); local t:6 = MacD + p; macFinish(MacD, MacF, t);
+}
+MacSq: MacD^" = "^MacA^" - "^MacXs^" * "^MacQs^MacFmt is (amf=12 | amf=13 | amf=14 | amf=15) & MacD & MacA & MacF & MacXs & MacQs & MacFmt {
+	local p:6 = 0; macProd(p, MacXs, MacQs); local t:6 = MacD - p; macFinish(MacD, MacF, t);
+}
+
+# MacRF: type 9a register-file form, XREG * (YREG or 0) with a Z bit
+MacRF: MacD^" = "^MacXr^" * "^MacYr^" (RND)" is amf=1 & MacD & MacF & MacXr & MacYr {
+	local t:6 = 0; macProd(t, MacXr, MacYr); macRound(t); macFinish(MacD, MacF, t);
+}
+MacRF: MacD^" = "^MacA^" + "^MacXr^" * "^MacYr^" (RND)" is amf=2 & MacD & MacA & MacF & MacXr & MacYr {
+	local p:6 = 0; macProd(p, MacXr, MacYr); local t:6 = MacD + p; macRound(t); macFinish(MacD, MacF, t);
+}
+MacRF: MacD^" = "^MacA^" - "^MacXr^" * "^MacYr^" (RND)" is amf=3 & MacD & MacA & MacF & MacXr & MacYr {
+	local p:6 = 0; macProd(p, MacXr, MacYr); local t:6 = MacD - p; macRound(t); macFinish(MacD, MacF, t);
+}
+MacRF: MacD^" = "^MacXr^" * "^MacYr^MacFmt is (amf=4 | amf=5 | amf=6 | amf=7) & MacD & MacF & MacXr & MacYr & MacFmt {
+	local t:6 = 0; macProd(t, MacXr, MacYr); macFinish(MacD, MacF, t);
+}
+MacRF: MacD^" = "^MacA^" + "^MacXr^" * "^MacYr^MacFmt is (amf=8 | amf=9 | amf=10 | amf=11) & MacD & MacA & MacF & MacXr & MacYr & MacFmt {
+	local p:6 = 0; macProd(p, MacXr, MacYr); local t:6 = MacD + p; macFinish(MacD, MacF, t);
+}
+MacRF: MacD^" = "^MacA^" - "^MacXr^" * "^MacYr^MacFmt is (amf=12 | amf=13 | amf=14 | amf=15) & MacD & MacA & MacF & MacXr & MacYr & MacFmt {
+	local p:6 = 0; macProd(p, MacXr, MacYr); local t:6 = MacD - p; macFinish(MacD, MacF, t);
+}
+
+# MacNone: type 8 "generate MAC status only".  The operation runs on XOP/YOP (accumulating
+# into a copy of MR or SR per Z) but no result register is written; only MV is set
+# (chapter 3, "Generate MAC Status Only: NONE": MV affected, SV unaffected).
+MacNone: "NONE = "^MacXs^" * "^MacYs^" (RND)" is amf=1 & MacXs & MacYs {
+	local t:6 = 0; macProd(t, MacXs, MacYs); macRound(t); macFlag(MV, t);
+}
+MacNone: "NONE = "^MacA^" + "^MacXs^" * "^MacYs^" (RND)" is amf=2 & MacD & MacA & MacXs & MacYs {
+	local p:6 = 0; macProd(p, MacXs, MacYs); local t:6 = MacD + p; macRound(t); macFlag(MV, t);
+}
+MacNone: "NONE = "^MacA^" - "^MacXs^" * "^MacYs^" (RND)" is amf=3 & MacD & MacA & MacXs & MacYs {
+	local p:6 = 0; macProd(p, MacXs, MacYs); local t:6 = MacD - p; macRound(t); macFlag(MV, t);
+}
+MacNone: "NONE = "^MacXs^" * "^MacYs^MacFmt is (amf=4 | amf=5 | amf=6 | amf=7) & MacXs & MacYs & MacFmt {
+	local t:6 = 0; macProd(t, MacXs, MacYs); macFlag(MV, t);
+}
+MacNone: "NONE = "^MacA^" + "^MacXs^" * "^MacYs^MacFmt is (amf=8 | amf=9 | amf=10 | amf=11) & MacD & MacA & MacXs & MacYs & MacFmt {
+	local p:6 = 0; macProd(p, MacXs, MacYs); local t:6 = MacD + p; macFlag(MV, t);
+}
+MacNone: "NONE = "^MacA^" - "^MacXs^" * "^MacYs^MacFmt is (amf=12 | amf=13 | amf=14 | amf=15) & MacD & MacA & MacXs & MacYs & MacFmt {
+	local p:6 = 0; macProd(p, MacXs, MacYs); local t:6 = MacD - p; macFlag(MV, t);
+}
+
+################################################################
+# Instructions
+################################################################
+
+# Type 9: conditional MAC, XOP * YOP (bits 7-4 = 0000)
+INSN: "IF" Cond MacR is b23_19=4 & b7_4=0 & Cond & MacR {
+	build Cond;
+	if (Cond == 0) goto <skip>;
+	build MacR;
+	<skip>
+}
+INSN: MacR is b23_19=4 & b7_4=0 & cond=15 & MacR {
+	build MacR;
+}
+
+# Type 9: conditional MAC squaring, XOP * XOP (bits 7-4 = 0001, YOP bits = 00)
+INSN: "IF" Cond MacSq is b23_19=4 & b7_4=1 & yop=0 & Cond & MacSq {
+	build Cond;
+	if (Cond == 0) goto <skip>;
+	build MacSq;
+	<skip>
+}
+INSN: MacSq is b23_19=4 & b7_4=1 & yop=0 & cond=15 & MacSq {
+	build MacSq;
+}
+
+# Type 9a: unconditional register-file MAC (bits 5-4 = 10; bits 7-6 not defined, required 0)
+INSN: MacRF is b23_19=4 & b7_6=0 & bo=2 & MacRF {
+	build MacRF;
+}
+
+# Type 8: generate MAC status only (bits 7-0 = 0xaa)
+INSN: MacNone is b23_19=5 & b7_0=0xaa & MacNone {
+	build MacNone;
+}
+
+# Type 25: MAC saturate.  Saturates when the upper nine bits of the 40-bit value differ;
+# bit 39 (MSB of MR2/SR2) selects 0x00 7FFF FFFF or 0xFF 8000 0000.  No flags change.
+macro macSat(d) {
+	local r:6 = d;
+	local lo:4 = r:4;
+	local ovf:6 = -zext(sext(lo) != r);		# all ones when the value does not fit in 32 bits
+	local lim:4 = 0x7fffffff + zext(r s< 0);
+	d = (sext(lim) & ovf) | (r & ~ovf);
+}
+
+INSN: "SAT MR" is b23_14=0x00c & bit13=0 & b12_11=0 & b10_8=0 & b7_0=0 { macSat(MR); }
+INSN: "SAT SR" is b23_14=0x00d & bit13=0 & b12_11=0 & b10_8=0 & b7_0=0 { macSat(SR); }

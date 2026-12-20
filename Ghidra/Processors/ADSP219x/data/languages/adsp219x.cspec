@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<compiler_spec>
+  <data_organization>
+    <absolute_max_alignment value="0"/>
+    <machine_alignment value="1"/>
+    <default_alignment value="1"/>
+    <default_pointer_alignment value="1"/>
+    <pointer_size value="2"/>
+    <wchar_size value="2"/>
+    <short_size value="2"/>
+    <integer_size value="2"/>
+    <long_size value="4"/>
+    <long_long_size value="4"/>
+    <float_size value="4"/>
+    <double_size value="4"/>
+    <long_double_size value="4"/>
+  </data_organization>
+  <global>
+    <range space="pm"/>
+    <range space="dm"/>
+    <range space="io"/>
+    <range space="sysreg"/>
+  </global>
+  <!-- I4 is the stack pointer of the VisualDSP++ C run-time model; hand-written assembly
+       has no fixed convention.  The return address is on the hardware PC stack, whose top
+       entry is modelled as the register PCS0. -->
+  <stackpointer register="I4" space="dm" growth="negative"/>
+  <returnaddress>
+    <register name="PCS0"/>
+  </returnaddress>
+  <default_proto>
+    <prototype name="__asm" extrapop="0" stackshift="0">
+      <input>
+        <pentry minsize="1" maxsize="2"><register name="AR"/></pentry>
+        <pentry minsize="1" maxsize="2"><register name="AX0"/></pentry>
+        <pentry minsize="1" maxsize="2"><register name="AX1"/></pentry>
+        <pentry minsize="1" maxsize="2"><register name="AY0"/></pentry>
+        <pentry minsize="1" maxsize="2"><register name="AY1"/></pentry>
+      </input>
+      <output>
+        <pentry minsize="1" maxsize="2"><register name="AR"/></pentry>
+      </output>
+      <unaffected>
+        <register name="I4"/>
+        <register name="DMPG1"/><register name="DMPG2"/><register name="IJPG"/><register name="IOPG"/>
+        <register name="L0"/><register name="L1"/><register name="L2"/><register name="L3"/>
+        <register name="L4"/><register name="L5"/><register name="L6"/><register name="L7"/>
+        <register name="BIT_REV"/><register name="AR_SAT"/><register name="AV_LATCH"/><register name="M_MODE"/>
+      </unaffected>
+    </prototype>
+  </default_proto>
+</compiler_spec>

@@ -1,0 +1,9 @@
+# Analog Devices ADSP-219x 16-bit fixed-point DSP family (ADSP-2191, 2195, 2196, 2199x)
+
+@include "adsp219x_core.sinc"
+@include "adsp219x_alu.sinc"
+@include "adsp219x_mac.sinc"
+@include "adsp219x_shift.sinc"
+@include "adsp219x_multi.sinc"
+@include "adsp219x_move.sinc"
+@include "adsp219x_flow.sinc"

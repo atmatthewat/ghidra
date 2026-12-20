@@ -1,0 +1,303 @@
+# ADSP-219x ALU instructions: every ALU function (AMF codes 10000-11111) and the divide
+# primitives.
+#
+# Written from the "ADSP-219x DSP Instruction Set Reference", Revision 2.0: chapter 2 (ALU
+# instructions, status flags), chapter 1 (ASTAT, MSTAT AV_LATCH and AR_SAT) and chapter 8
+# (AMF codes, constant codes, opcode types 8, 9, 9a, 23 and 24).  The DIVS/DIVQ data paths
+# follow the description in the ADSP-219x/2191 DSP Hardware Reference, chapter 2.
+#
+# Exported for the multifunction instructions (types 1, 4 and 8):
+#   AluR   "AR = <op>" / "AF = <op>": restricted xop/yop operands; constrains only amf (>= 16),
+#          z18, alu_xop and alu_yop.  Performs the operation, the flags and the write.
+#   AluR1  "AR = <op>": the same for type 1 (no Z bit); constrains only amf, alu_xop, alu_yop.
+#   AluOpR the bare operation text ("AX0 + AY0", "PASS AX0", ...), same fields as AluR1; it
+#          sets the flags and exports a 4-byte value: bits 15-0 the 16-bit result, bits 31-16
+#          the value AR receives (the result, or its saturated value in AR_SAT mode).
+# Every constructor of these tables names one ALU AMF code, so none matches amf < 16.
+# Mode-dependent behaviour (AR_SAT, AV_LATCH) is written as arithmetic selects, not branches.
+
+################################################################
+# Flag helpers
+################################################################
+
+# Common end of the arithmetic functions: AZ, AN and AV (sticky when AV_LATCH is set) from
+# the 16-bit result r and the overflow ov; AC has already been set.  v receives the result in
+# its low half and the AR value in its high half: in AR_SAT mode an overflowed result becomes
+# 0x7FFF (AC = 0) or 0x8000 (AC = 1).  Only AR saturates; AF always receives r.
+macro aluFinish(r, ov, v) {
+	AZ = (r == 0);
+	AN = (r s< 0);
+	AV = ov | (AV & AV_LATCH);
+	local sel:2 = zext((AR_SAT != 0) && (ov != 0)) * 0xffff;
+	local sat:2 = ((0x7fff + zext(AC)) & sel) | (r & ~sel);
+	v = zext(r) | (zext(sat) << 16);
+}
+
+# End of the functions that clear AV and AC (PASS Y, NOT, AND, OR, XOR)
+macro aluLogic(r, v) {
+	AZ = (r == 0);
+	AN = (r s< 0);
+	AV = AV & AV_LATCH;
+	AC = 0;
+	v = zext(r) | (zext(r) << 16);
+}
+
+################################################################
+# ALU functions: x and y are 2-byte values, v the 4-byte result (see aluFinish)
+################################################################
+
+# X + Y
+macro aluADD(x, y, v) {
+	local r:2 = x + y;
+	local ov:1 = scarry(x, y);
+	AC = carry(x, y);
+	aluFinish(r, ov, v);
+}
+
+# X + Y + C
+macro aluADC(x, y, v) {
+	local ci:4 = zext(AC);
+	local u:4 = zext(x) + zext(y) + ci;
+	local s:4 = sext(x) + sext(y) + ci;
+	local r:2 = u:2;
+	local ov:1 = s != sext(r);
+	AC = u > 0xffff;
+	aluFinish(r, ov, v);
+}
+
+# X - Y (computed as X + NOT Y + 1: AC is set when no borrow occurs)
+macro aluSUB(x, y, v) {
+	local r:2 = x - y;
+	local ov:1 = sborrow(x, y);
+	AC = x >= y;
+	aluFinish(r, ov, v);
+}
+
+# X - Y + C - 1 (X + NOT Y + C)
+macro aluSBC(x, y, v) {
+	local ci:4 = zext(AC);
+	local u:4 = zext(x) + zext(~y) + ci;
+	local s:4 = sext(x) - sext(y) + ci - 1;
+	local r:2 = u:2;
+	local ov:1 = s != sext(r);
+	AC = u > 0xffff;
+	aluFinish(r, ov, v);
+}
+
+# Y + 1
+macro aluINC(y, v) {
+	local r:2 = y + 1;
+	local ov:1 = (y == 0x7fff);
+	AC = (y == 0xffff);
+	aluFinish(r, ov, v);
+}
+
+# Y - 1 (Y + 0xFFFF: carry unless Y = 0)
+macro aluDEC(y, v) {
+	local r:2 = y - 1;
+	local ov:1 = (y == 0x8000);
+	AC = (y != 0);
+	aluFinish(r, ov, v);
+}
+
+# -Y (0 - Y)
+macro aluNEG(y, v) {
+	local r:2 = -y;
+	local ov:1 = (y == 0x8000);
+	AC = (y == 0);
+	aluFinish(r, ov, v);
+}
+
+# ABS X: AS = sign of X; AV (and AN) set for X = 0x8000; AC cleared
+macro aluABS(x, v) {
+	local m:2 = x s>> 15;
+	local r:2 = (x ^ m) - m;
+	local ov:1 = (x == 0x8000);
+	AS = (x s< 0);
+	AC = 0;
+	aluFinish(r, ov, v);
+}
+
+macro aluPASS(y, v) { local r:2 = y; aluLogic(r, v); }
+macro aluNOT(x, v) { local r:2 = ~x; aluLogic(r, v); }
+macro aluAND(x, y, v) { local r:2 = x & y; aluLogic(r, v); }
+macro aluOR(x, y, v) { local r:2 = x | y; aluLogic(r, v); }
+macro aluXOR(x, y, v) { local r:2 = x ^ y; aluLogic(r, v); }
+
+################################################################
+# Operands
+################################################################
+
+# Restricted y operand: AY0, AY1, AF, or 0 (code 3)
+AluY: alu_yop is alu_yop { export alu_yop; }
+AluY: "0" is alu_yop=3 { local z:2 = 0; export z; }
+
+# Register-file y operand of type 9a: yreg, or 0 when y0flag is set
+AluYD: yreg is y0flag=0 & yreg { export yreg; }
+AluYD: "0" is y0flag=1 & yreg=0 { local z:2 = 0; export z; }
+
+# Type 9 constant (table 8-4): the single bit yy*4+cc (BO = 01) or its complement (BO = 11).
+# A complemented constant is shown as the negative number it is, -(2^n + 1), as the assembler
+# accepts it ("AR = AX0 + -3"); only the complement of bit 15 is positive (0x7FFF).
+AluK: k is bo=1 & yy & cc [ k = 1 << (yy * 4 + cc); ] { export *[const]:2 k; }
+AluK: k is bo=3 & yy & cc [ k = -((1 << (yy * 4 + cc)) + 1); ] { export *[const]:2 k; }
+AluK: k is bo=3 & yy=3 & cc=3 [ k = 0x7fff; ] { export *[const]:2 k; }
+
+# The complemented constant shown as a 16-bit mask, for OR and XOR (display only)
+AluKh: h is bo=3 & yy & cc [ h = (~(1 << (yy * 4 + cc))) & 0xffff; ] { }
+
+# The constant plus or minus one, shown for PASS spelled from the Y+1 and Y-1 functions (the
+# semantics use AluK)
+AluKp1: d is bo=1 & yy & cc [ d = ((1 << (yy * 4 + cc)) + 1) & 0xffff; ] { }
+AluKp1: d is bo=3 & yy & cc [ d = -(1 << (yy * 4 + cc)); ] { }
+AluKm1: d is bo=1 & yy & cc [ d = ((1 << (yy * 4 + cc)) - 1) & 0xffff; ] { }
+AluKm1: d is bo=3 & yy & cc [ d = -((1 << (yy * 4 + cc)) + 2); ] { }
+AluKm1: d is bo=3 & yy=3 & cc=3 [ d = 0x7ffe; ] { }
+
+# Bit number of the TSTBIT, SETBIT, CLRBIT and TGLBIT spellings
+AluBit: n is yy & cc [ n = yy * 4 + cc; ] { }
+
+################################################################
+# Operation tables (text without destination; set the flags, export the 4-byte value)
+################################################################
+
+# Restricted operands (types 1, 4, 8, 9): x = alu_xop, y = alu_yop (code 3 = 0)
+AluOpR: "PASS" AluY is amf=0x10 & alu_xop & AluY { local v:4 = 0; aluPASS(AluY, v); export v; }
+AluOpR: "PASS 0" is amf=0x10 & alu_xop & AluY & alu_yop=3 { local v:4 = 0; local z:2 = 0; aluPASS(z, v); export v; }
+AluOpR: AluY "+ 1" is amf=0x11 & alu_xop & AluY { local v:4 = 0; aluINC(AluY, v); export v; }
+AluOpR: "PASS 1" is amf=0x11 & alu_xop & AluY & alu_yop=3 { local v:4 = 0; local z:2 = 0; aluINC(z, v); export v; }
+AluOpR: alu_xop "+" AluY "+ C" is amf=0x12 & alu_xop & AluY { local v:4 = 0; aluADC(alu_xop, AluY, v); export v; }
+AluOpR: alu_xop "+ C" is amf=0x12 & alu_xop & AluY & alu_yop=3 { local v:4 = 0; local z:2 = 0; aluADC(alu_xop, z, v); export v; }
+AluOpR: alu_xop "+" AluY is amf=0x13 & alu_xop & AluY { local v:4 = 0; aluADD(alu_xop, AluY, v); export v; }
+AluOpR: "PASS" alu_xop is amf=0x13 & alu_xop & AluY & alu_yop=3 { local v:4 = 0; local z:2 = 0; aluADD(alu_xop, z, v); export v; }
+AluOpR: "NOT" AluY is amf=0x14 & alu_xop & AluY { local v:4 = 0; aluNOT(AluY, v); export v; }
+AluOpR: "-"^AluY is amf=0x15 & alu_xop & AluY { local v:4 = 0; aluNEG(AluY, v); export v; }
+AluOpR: alu_xop "-" AluY "+ C - 1" is amf=0x16 & alu_xop & AluY { local v:4 = 0; aluSBC(alu_xop, AluY, v); export v; }
+AluOpR: alu_xop "+ C - 1" is amf=0x16 & alu_xop & AluY & alu_yop=3 { local v:4 = 0; local z:2 = 0; aluSBC(alu_xop, z, v); export v; }
+AluOpR: alu_xop "-" AluY is amf=0x17 & alu_xop & AluY { local v:4 = 0; aluSUB(alu_xop, AluY, v); export v; }
+AluOpR: AluY "- 1" is amf=0x18 & alu_xop & AluY { local v:4 = 0; aluDEC(AluY, v); export v; }
+AluOpR: "PASS -1" is amf=0x18 & alu_xop & AluY & alu_yop=3 { local v:4 = 0; local z:2 = 0; aluDEC(z, v); export v; }
+AluOpR: AluY "-" alu_xop is amf=0x19 & alu_xop & AluY { local v:4 = 0; aluSUB(AluY, alu_xop, v); export v; }
+AluOpR: "-"^alu_xop is amf=0x19 & alu_xop & AluY & alu_yop=3 { local v:4 = 0; local z:2 = 0; aluSUB(z, alu_xop, v); export v; }
+AluOpR: AluY "-" alu_xop "+ C - 1" is amf=0x1a & alu_xop & AluY { local v:4 = 0; aluSBC(AluY, alu_xop, v); export v; }
+AluOpR: "-"^alu_xop "+ C - 1" is amf=0x1a & alu_xop & AluY & alu_yop=3 { local v:4 = 0; local z:2 = 0; aluSBC(z, alu_xop, v); export v; }
+AluOpR: "NOT" alu_xop is amf=0x1b & alu_xop & AluY { local v:4 = 0; aluNOT(alu_xop, v); export v; }
+AluOpR: alu_xop "AND" AluY is amf=0x1c & alu_xop & AluY { local v:4 = 0; aluAND(alu_xop, AluY, v); export v; }
+AluOpR: alu_xop "OR" AluY is amf=0x1d & alu_xop & AluY { local v:4 = 0; aluOR(alu_xop, AluY, v); export v; }
+AluOpR: alu_xop "XOR" AluY is amf=0x1e & alu_xop & AluY { local v:4 = 0; aluXOR(alu_xop, AluY, v); export v; }
+AluOpR: "ABS" alu_xop is amf=0x1f & alu_xop & AluY { local v:4 = 0; aluABS(alu_xop, v); export v; }
+
+# Type 9 constant forms: x = alu_xop, y = constant.  NOT, -Y and ABS take no constant.
+AluOpK: "PASS" AluK is amf=0x10 & alu_xop & AluK { local v:4 = 0; aluPASS(AluK, v); export v; }
+AluOpK: "PASS" AluKp1 is amf=0x11 & alu_xop & AluK & AluKp1 { local v:4 = 0; aluINC(AluK, v); export v; }
+AluOpK: alu_xop "+" AluK "+ C" is amf=0x12 & alu_xop & AluK { local v:4 = 0; aluADC(alu_xop, AluK, v); export v; }
+AluOpK: alu_xop "+" AluK is amf=0x13 & alu_xop & AluK { local v:4 = 0; aluADD(alu_xop, AluK, v); export v; }
+AluOpK: alu_xop "-" AluK "+ C - 1" is amf=0x16 & alu_xop & AluK { local v:4 = 0; aluSBC(alu_xop, AluK, v); export v; }
+AluOpK: alu_xop "-" AluK is amf=0x17 & alu_xop & AluK { local v:4 = 0; aluSUB(alu_xop, AluK, v); export v; }
+AluOpK: "PASS" AluKm1 is amf=0x18 & alu_xop & AluK & AluKm1 { local v:4 = 0; aluDEC(AluK, v); export v; }
+AluOpK: "-"^alu_xop "+" AluK is amf=0x19 & alu_xop & AluK { local v:4 = 0; aluSUB(AluK, alu_xop, v); export v; }
+AluOpK: "-"^alu_xop "+" AluK "+ C - 1" is amf=0x1a & alu_xop & AluK { local v:4 = 0; aluSBC(AluK, alu_xop, v); export v; }
+AluOpK: "TSTBIT" AluBit "OF" alu_xop is amf=0x1c & alu_xop & AluK & bo=1 & AluBit { local v:4 = 0; aluAND(alu_xop, AluK, v); export v; }
+AluOpK: "CLRBIT" AluBit "OF" alu_xop is amf=0x1c & alu_xop & AluK & bo=3 & AluBit { local v:4 = 0; aluAND(alu_xop, AluK, v); export v; }
+AluOpK: "SETBIT" AluBit "OF" alu_xop is amf=0x1d & alu_xop & AluK & bo=1 & AluBit { local v:4 = 0; aluOR(alu_xop, AluK, v); export v; }
+AluOpK: alu_xop "OR" AluKh is amf=0x1d & alu_xop & AluK & AluKh & bo=3 { local v:4 = 0; aluOR(alu_xop, AluK, v); export v; }
+AluOpK: "TGLBIT" AluBit "OF" alu_xop is amf=0x1e & alu_xop & AluK & bo=1 & AluBit { local v:4 = 0; aluXOR(alu_xop, AluK, v); export v; }
+AluOpK: alu_xop "XOR" AluKh is amf=0x1e & alu_xop & AluK & AluKh & bo=3 { local v:4 = 0; aluXOR(alu_xop, AluK, v); export v; }
+
+# Type 9a register-file forms: x = xreg, y = yreg (or 0 when y0flag is set)
+AluOpD: "PASS" AluYD is amf=0x10 & xreg & AluYD { local v:4 = 0; aluPASS(AluYD, v); export v; }
+AluOpD: "PASS 0" is amf=0x10 & xreg & AluYD & y0flag=1 & yreg=0 { local v:4 = 0; local z:2 = 0; aluPASS(z, v); export v; }
+AluOpD: AluYD "+ 1" is amf=0x11 & xreg & AluYD { local v:4 = 0; aluINC(AluYD, v); export v; }
+AluOpD: "PASS 1" is amf=0x11 & xreg & AluYD & y0flag=1 & yreg=0 { local v:4 = 0; local z:2 = 0; aluINC(z, v); export v; }
+AluOpD: xreg "+" AluYD "+ C" is amf=0x12 & xreg & AluYD { local v:4 = 0; aluADC(xreg, AluYD, v); export v; }
+AluOpD: xreg "+ C" is amf=0x12 & xreg & AluYD & y0flag=1 & yreg=0 { local v:4 = 0; local z:2 = 0; aluADC(xreg, z, v); export v; }
+AluOpD: xreg "+" AluYD is amf=0x13 & xreg & AluYD { local v:4 = 0; aluADD(xreg, AluYD, v); export v; }
+AluOpD: "PASS" xreg is amf=0x13 & xreg & AluYD & y0flag=1 & yreg=0 { local v:4 = 0; local z:2 = 0; aluADD(xreg, z, v); export v; }
+AluOpD: "NOT" AluYD is amf=0x14 & xreg & AluYD { local v:4 = 0; aluNOT(AluYD, v); export v; }
+AluOpD: "-"^AluYD is amf=0x15 & xreg & AluYD { local v:4 = 0; aluNEG(AluYD, v); export v; }
+AluOpD: xreg "-" AluYD "+ C - 1" is amf=0x16 & xreg & AluYD { local v:4 = 0; aluSBC(xreg, AluYD, v); export v; }
+AluOpD: xreg "+ C - 1" is amf=0x16 & xreg & AluYD & y0flag=1 & yreg=0 { local v:4 = 0; local z:2 = 0; aluSBC(xreg, z, v); export v; }
+AluOpD: xreg "-" AluYD is amf=0x17 & xreg & AluYD { local v:4 = 0; aluSUB(xreg, AluYD, v); export v; }
+AluOpD: AluYD "- 1" is amf=0x18 & xreg & AluYD { local v:4 = 0; aluDEC(AluYD, v); export v; }
+AluOpD: "PASS -1" is amf=0x18 & xreg & AluYD & y0flag=1 & yreg=0 { local v:4 = 0; local z:2 = 0; aluDEC(z, v); export v; }
+AluOpD: AluYD "-" xreg is amf=0x19 & xreg & AluYD { local v:4 = 0; aluSUB(AluYD, xreg, v); export v; }
+AluOpD: "-"^xreg is amf=0x19 & xreg & AluYD & y0flag=1 & yreg=0 { local v:4 = 0; local z:2 = 0; aluSUB(z, xreg, v); export v; }
+AluOpD: AluYD "-" xreg "+ C - 1" is amf=0x1a & xreg & AluYD { local v:4 = 0; aluSBC(AluYD, xreg, v); export v; }
+AluOpD: "-"^xreg "+ C - 1" is amf=0x1a & xreg & AluYD & y0flag=1 & yreg=0 { local v:4 = 0; local z:2 = 0; aluSBC(z, xreg, v); export v; }
+AluOpD: "NOT" xreg is amf=0x1b & xreg & AluYD { local v:4 = 0; aluNOT(xreg, v); export v; }
+AluOpD: xreg "AND" AluYD is amf=0x1c & xreg & AluYD { local v:4 = 0; aluAND(xreg, AluYD, v); export v; }
+AluOpD: xreg "OR" AluYD is amf=0x1d & xreg & AluYD { local v:4 = 0; aluOR(xreg, AluYD, v); export v; }
+AluOpD: xreg "XOR" AluYD is amf=0x1e & xreg & AluYD { local v:4 = 0; aluXOR(xreg, AluYD, v); export v; }
+AluOpD: "ABS" xreg is amf=0x1f & xreg & AluYD { local v:4 = 0; aluABS(xreg, v); export v; }
+
+################################################################
+# Destinations
+################################################################
+
+# Exported: restricted ALU operation with Z bit (types 4, 8, 9)
+AluR: "AR =" AluOpR is z18=0 & AluOpR { local v:4 = AluOpR; AR = v(2); }
+AluR: "AF =" AluOpR is z18=1 & AluOpR { local v:4 = AluOpR; AF = v:2; }
+
+# Exported: restricted ALU operation without Z bit (type 1), result always to AR
+AluR1: "AR =" AluOpR is AluOpR { local v:4 = AluOpR; AR = v(2); }
+
+AluKz: "AR =" AluOpK is z18=0 & AluOpK { local v:4 = AluOpK; AR = v(2); }
+AluKz: "AF =" AluOpK is z18=1 & AluOpK { local v:4 = AluOpK; AF = v:2; }
+
+AluDz: "AR =" AluOpD is z18=0 & AluOpD { local v:4 = AluOpD; AR = v(2); }
+AluDz: "AF =" AluOpD is z18=1 & AluOpD { local v:4 = AluOpD; AF = v:2; }
+
+################################################################
+# Instructions
+################################################################
+
+# Type 9: conditional ALU, xop/yop operands
+INSN: "IF" Cond AluR is b23_19=4 & bit17=1 & bo=0 & b7_6=0 & Cond & AluR {
+	build Cond;
+	if (Cond == 0) goto <skip>;
+	build AluR;
+	<skip>
+}
+INSN: AluR is b23_19=4 & bit17=1 & bo=0 & b7_6=0 & cond=15 & AluR { build AluR; }
+
+# Type 9: conditional ALU, constant y operand (BO = 01 or 11)
+INSN: "IF" Cond AluKz is b23_19=4 & bit17=1 & bit4=1 & Cond & AluKz {
+	build Cond;
+	if (Cond == 0) goto <skip>;
+	build AluKz;
+	<skip>
+}
+INSN: AluKz is b23_19=4 & bit17=1 & bit4=1 & cond=15 & AluKz { build AluKz; }
+
+# Type 9a: unconditional ALU, register-file operands (BO = 10)
+INSN: AluDz is b23_19=4 & bit17=1 & bo=2 & b7_6=0 & AluDz { build AluDz; }
+
+# Type 8: generate ALU status only
+INSN: "NONE =" AluOpR is b23_19=5 & z18=0 & bit17=1 & b7_0=0xaa & AluOpR { build AluOpR; }
+
+# Type 24: DIVS Yop, Xop (Yop = AY1 or AF).  The quotient sign is the XOR of the operand
+# signs; AF:AY0 shift left one bit with Yop's low 15 bits entering AF and the sign entering
+# the LSB of AY0.  Only AQ among the flags changes.
+INSN: "DIVS" alu_yop^"," alu_xop is b23_14=0x00e & bit13=0 & (yop=1 | yop=2) & alu_yop & alu_xop & b7_0=0 {
+	local x:2 = alu_xop;
+	local y:2 = alu_yop;
+	local lo:2 = AY0;
+	local q:1 = (y s< 0) ^ (x s< 0);
+	AQ = q;
+	AF = (y << 1) | (lo >> 15);
+	AY0 = (lo << 1) | zext(q);
+}
+
+# Type 23: DIVQ Xop.  Adds the divisor to AF when AQ = 1, subtracts it when AQ = 0;
+# AQ = MSB(divisor) XOR MSB(result); AF:AY0 shift left with the result's low 15 bits entering
+# AF and the quotient bit NOT AQ entering the LSB of AY0.
+INSN: "DIVQ" alu_xop is b23_12=0x03d & bit11=0 & alu_xop & b7_0=0 {
+	local x:2 = alu_xop;
+	local lo:2 = AY0;
+	local m:2 = zext(AQ == 0) * 0xffff;		# all ones when subtracting
+	local r:2 = AF + ((x ^ m) - m);
+	local q:1 = (r s< 0) ^ (x s< 0);
+	AQ = q;
+	AF = (r << 1) | (lo >> 15);
+	AY0 = (lo << 1) | zext(!q);
+}

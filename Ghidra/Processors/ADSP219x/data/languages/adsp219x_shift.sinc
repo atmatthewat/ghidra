@@ -1,0 +1,236 @@
+# ADSP-219x shifter instructions: LSHIFT, ASHIFT, NORM, EXP, EXPADJ.
+#
+# Written from the "ADSP-219x DSP Instruction Set Reference" rev 2.0, chapter 4 (shifter
+# instructions) and chapter 8 (SF codes, types 12, 14, 15, 16), and from the shifter
+# chapter of the "ADSP-219x/2191 DSP Hardware Reference" rev 1.1 (shifter array placement,
+# exponent detector characteristics, status flags).
+#
+# Exported subtables (used by the multifunction file for types 12 and 14):
+#   ShiftR  type 12 form: constrains sf (bits 15-12) and sh_xop (bits 10-8)
+#   ShiftF  register-file form (types 14 and 16): constrains sf and xreg (bits 11-8)
+# Each prints the whole shifter statement and performs it, including flags.  Both read
+# their sources (operand, SE, SB, SR for SR OR, AC, AV, SS) before they write SR, SE, SB,
+# SV or SS.  A caller that pairs them with a move must read the move's source before
+# "build ShiftR/ShiftF" and write the move's destination after it (a move's write has
+# precedence over a compute write to the same register).
+#
+# Shifter model
+#   The 16-bit input is placed in the 40-bit result field SR2[7:0]:SR1:SR0 by a signed shift
+#   code C.  With (HI) C = 0 puts the input in SR1, with (LO) in SR0; C > 0 shifts left,
+#   C < 0 right.  Bits to the right of the input are 0, bits to the left are the extension
+#   bit: the input's MSB (ASHIFT, NORM (HI)), 0 (LSHIFT, NORM (LO)), or AC (NORM (HI) when
+#   SE = +1, the overflow normalization).  Bits past either end are dropped.
+#   C comes from SE[7:0] (ASHIFT, LSHIFT), -SE[7:0] (NORM) or the instruction (type 15).
+#   SR OR ors the result with the 40 bits of SR.  SR holds the 40-bit value sign-extended
+#   to 48 bits.  SV = 1 when SR2[7:0] is not the sign extension of SR1.
+
+################################################################
+# Helpers
+################################################################
+
+# All semantics are branch-free: selects are arithmetic masks, so constant or mode
+# operands fold cleanly in the decompiler.  Shift amounts rely on the p-code rule that
+# INT_LEFT by at least the operand width gives 0 and INT_SRIGHT gives all sign bits.
+
+# r:5 = the 40-bit placement of ext:8 (the input with its extension bits already filled
+# above bit 15) shifted left by s:2 bit positions (right when negative) from bit 0.
+# Only one of the two shift amounts is non-zero.
+macro shPlace(r, ext, s) {
+	local sa:2 = s;
+	local neg:2 = sa s>> 15;
+	local la:2 = sa & ~neg;
+	local ra:2 = (-sa) & neg;
+	local t8:8 = (ext << la) s>> ra;
+	r = t8:5;
+}
+
+# Or in the SR OR operand (0 without SR OR), write SR and set SV.
+macro shFinish(r, orv) {
+	r = r | orv;
+	SR = sext(r);
+	local lo32:4 = r:4;
+	local w40:5 = sext(lo32);
+	SV = w40 != r;
+}
+
+# SE = exponent of x in HI mode (-15..0), SS = sign of x
+macro expHi(x) {
+	local xs:2 = x;
+	local t:2 = xs ^ (xs s>> 15);
+	local n:2 = lzcount(t);
+	SE = 1 - n;
+	SS = xs s< 0;
+}
+
+################################################################
+# Operand pieces shared by every form
+################################################################
+
+# Destination and SR OR option (sf bit 12 for codes 0-11).  Exports the value to or in.
+ShDst: "SR ="       is bit12=0 { local z:5 = 0; export z; }
+ShDst: "SR = SR OR" is bit12=1 { local o:5 = SR:5; export o; }
+
+# HI/LO reference (sf bit 13 for codes 0-11).  Exports the bit position of the input's
+# LSB for shift code 0.
+ShRef: "(HI)" is bit13=0 { export 16:2; }
+ShRef: "(LO)" is bit13=1 { export 0:2; }
+
+# Type 15: left and right shift amounts of the immediate placement, computed at
+# disassembly time from exp8s and the HI/LO reference (one of the two is 0).
+ImmL: immL is bit13=0 & exp8s [ immL = (exp8s + 16) & ~((exp8s + 16) >> 16); ] { export *[const]:2 immL; }
+ImmL: immL is bit13=1 & exp8s [ immL = exp8s & ~(exp8s >> 16); ]               { export *[const]:2 immL; }
+ImmR: immR is bit13=0 & exp8s [ immR = (0 - (exp8s + 16)) & ((exp8s + 16) >> 16); ] { export *[const]:2 immR; }
+ImmR: immR is bit13=1 & exp8s [ immR = (0 - exp8s) & (exp8s >> 16); ]               { export *[const]:2 immR; }
+
+################################################################
+# Shift functions, shift code from SE
+################################################################
+
+# Each macro takes the input value x:2
+
+macro doLshift(x, ref, orv) {
+	local ext:8 = zext(x);
+	local c:2 = sext(SE:1);
+	local r:5 = 0;
+	shPlace(r, ext, c + ref);
+	shFinish(r, orv);
+}
+
+macro doAshift(x, ref, orv) {
+	local ext:8 = sext(x);
+	local c:2 = sext(SE:1);
+	local r:5 = 0;
+	shPlace(r, ext, c + ref);
+	shFinish(r, orv);
+}
+
+# NORM (HI): code -SE, extension bit = input MSB, or AC when SE = +1
+macro doNormHi(x, orv) {
+	local se1:8 = zext(SE:1 == 1) * 0xffffffffffffffff;
+	local acx:8 = zext(AC);
+	local exs:8 = sext(x);
+	local exa:8 = zext(x) | ((-acx) << 16);
+	local ext:8 = (exs & ~se1) | (exa & se1);
+	local c:2 = -sext(SE:1);
+	local r:5 = 0;
+	shPlace(r, ext, c + 16);
+	shFinish(r, orv);
+}
+
+# NORM (LO): code -SE, zero extension
+macro doNormLo(x, orv) {
+	local ext:8 = zext(x);
+	local c:2 = -sext(SE:1);
+	local r:5 = 0;
+	shPlace(r, ext, c);
+	shFinish(r, orv);
+}
+
+# EXP (HIX): with AV set the exponent is +1 and SS the inverted MSB, otherwise as (HI)
+macro doExpHix(x) {
+	local xv:2 = x;
+	local t:2 = xv ^ (xv s>> 15);
+	local n:2 = lzcount(t);
+	local av2:2 = zext(AV != 0);
+	local m:2 = -av2;
+	SE = ((1 - n) & ~m) | (1 & m);
+	SS = (xv s< 0) ^ (AV != 0);
+}
+
+# EXP (LO): only when SE = -15 (upper half all sign bits).  SS is the sign of the number;
+# SE = -15 - (number of leading bits of x equal to SS).  SS is not changed.
+macro doExpLo(x) {
+	local xv:2 = x;
+	local sm:2 = -zext(SS);
+	local t:2 = xv ^ sm;
+	local k:2 = lzcount(t);
+	local w:2 = zext(SE:1 == 0xf1) * 0xffff;
+	SE = ((-15 - k) & w) | (SE & ~w);
+}
+
+# EXPADJ: HI-mode exponent of x; SB (5-bit, sign-extended) takes it when it is greater.
+# No flags change.
+macro doExpadj(x) {
+	local xv:2 = x;
+	local t:2 = xv ^ (xv s>> 15);
+	local n:2 = lzcount(t);
+	local e:2 = 1 - n;
+	local sbv:2 = (SB << 11) s>> 11;
+	local w:2 = zext(e s> sbv) * 0xffff;
+	SB = (e & w) | (SB & ~w);
+}
+
+################################################################
+# Exported subtables
+################################################################
+
+# Type 12 operand (sh_xop: SI SR2 AR MR0 MR1 MR2 SR0 SR1)
+ShiftR: ShDst "LSHIFT" sh_xop ShRef is bit15=0 & bit14=0 & ShDst & sh_xop & ShRef { doLshift(sh_xop, ShRef, ShDst); }
+ShiftR: ShDst "ASHIFT" sh_xop ShRef is bit15=0 & bit14=1 & ShDst & sh_xop & ShRef { doAshift(sh_xop, ShRef, ShDst); }
+ShiftR: ShDst "NORM" sh_xop "(HI)"  is bit15=1 & bit14=0 & bit13=0 & ShDst & sh_xop { doNormHi(sh_xop, ShDst); }
+ShiftR: ShDst "NORM" sh_xop "(LO)"  is bit15=1 & bit14=0 & bit13=1 & ShDst & sh_xop { doNormLo(sh_xop, ShDst); }
+ShiftR: "SE = EXP" sh_xop "(HI)"    is sf=12 & sh_xop { expHi(sh_xop); }
+ShiftR: "SE = EXP" sh_xop "(HIX)"   is sf=13 & sh_xop { doExpHix(sh_xop); }
+ShiftR: "SE = EXP" sh_xop "(LO)"    is sf=14 & sh_xop { doExpLo(sh_xop); }
+ShiftR: "SB = EXPADJ" sh_xop        is sf=15 & sh_xop { doExpadj(sh_xop); }
+
+# Register-file operand (xreg: any data register), types 14 and 16
+ShiftF: ShDst "LSHIFT" xreg ShRef is bit15=0 & bit14=0 & ShDst & xreg & ShRef { doLshift(xreg, ShRef, ShDst); }
+ShiftF: ShDst "ASHIFT" xreg ShRef is bit15=0 & bit14=1 & ShDst & xreg & ShRef { doAshift(xreg, ShRef, ShDst); }
+ShiftF: ShDst "NORM" xreg "(HI)"  is bit15=1 & bit14=0 & bit13=0 & ShDst & xreg { doNormHi(xreg, ShDst); }
+ShiftF: ShDst "NORM" xreg "(LO)"  is bit15=1 & bit14=0 & bit13=1 & ShDst & xreg { doNormLo(xreg, ShDst); }
+ShiftF: "SE = EXP" xreg "(HI)"    is sf=12 & xreg { expHi(xreg); }
+ShiftF: "SE = EXP" xreg "(HIX)"   is sf=13 & xreg { doExpHix(xreg); }
+ShiftF: "SE = EXP" xreg "(LO)"    is sf=14 & xreg { doExpLo(xreg); }
+ShiftF: "SB = EXPADJ" xreg        is sf=15 & xreg { doExpadj(xreg); }
+
+################################################################
+# Type 16: conditional register-file shift
+################################################################
+
+INSN: ShiftF is b23_16=0x0e & b7_4=0 & cond=15 & ShiftF { build ShiftF; }
+
+INSN: "IF" Cond ShiftF is b23_16=0x0e & b7_4=0 & Cond & ShiftF {
+	build Cond;
+	if (Cond == 0) goto <skip>;
+	build ShiftF;
+	<skip>
+}
+
+################################################################
+# Type 15: shift by immediate
+################################################################
+
+# Shift code = exp8s (positive = left).  SE is not used or changed.  The opcode chapter
+# lists SF codes 0000-0111 only; chapter 4 also defines NORM immediate, which the
+# assembler encodes with codes 1000-1011.  Codes 1100-1111 are undefined here.
+
+INSN: ShDst "LSHIFT" xreg "BY" exp8s ShRef is b23_16=0x0f & bit15=0 & bit14=0 & ShDst & xreg & exp8s & ShRef & ImmL & ImmR {
+	local ext:8 = zext(xreg);
+	local t8:8 = (ext << ImmL) s>> ImmR;
+	local r:5 = t8:5;
+	shFinish(r, ShDst);
+}
+
+INSN: ShDst "ASHIFT" xreg "BY" exp8s ShRef is b23_16=0x0f & bit15=0 & bit14=1 & ShDst & xreg & exp8s & ShRef & ImmL & ImmR {
+	local ext:8 = sext(xreg);
+	local t8:8 = (ext << ImmL) s>> ImmR;
+	local r:5 = t8:5;
+	shFinish(r, ShDst);
+}
+
+# NORM immediate: the constant is the shift code itself (positive = left, not negated);
+# extension bit = input MSB for (HI), 0 for (LO).
+INSN: ShDst "NORM" xreg "BY" exp8s "(HI)" is b23_16=0x0f & bit15=1 & bit14=0 & bit13=0 & ShDst & xreg & exp8s & ImmL & ImmR {
+	local ext:8 = sext(xreg);
+	local t8:8 = (ext << ImmL) s>> ImmR;
+	local r:5 = t8:5;
+	shFinish(r, ShDst);
+}
+
+INSN: ShDst "NORM" xreg "BY" exp8s "(LO)" is b23_16=0x0f & bit15=1 & bit14=0 & bit13=1 & ShDst & xreg & exp8s & ImmL & ImmR {
+	local ext:8 = zext(xreg);
+	local t8:8 = (ext << ImmL) s>> ImmR;
+	local r:5 = t8:5;
+	shFinish(r, ShDst);
+}

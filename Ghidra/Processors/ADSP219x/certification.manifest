@@ -1,0 +1,14 @@
+##VERSION: 2.0
+Module.manifest||GHIDRA||||END|
+README.md||GHIDRA||||END|
+data/languages/adsp219x.cspec||GHIDRA||||END|
+data/languages/adsp219x.ldefs||GHIDRA||||END|
+data/languages/adsp219x.pspec||GHIDRA||||END|
+data/languages/adsp219x.slaspec||GHIDRA||||END|
+data/languages/adsp219x_alu.sinc||GHIDRA||||END|
+data/languages/adsp219x_core.sinc||GHIDRA||||END|
+data/languages/adsp219x_flow.sinc||GHIDRA||||END|
+data/languages/adsp219x_mac.sinc||GHIDRA||||END|
+data/languages/adsp219x_move.sinc||GHIDRA||||END|
+data/languages/adsp219x_multi.sinc||GHIDRA||||END|
+data/languages/adsp219x_shift.sinc||GHIDRA||||END|

@@ -1,0 +1,579 @@
+# Analog Devices ADSP-219x program flow instructions and root constructors.
+#
+# Written from the "ADSP-219x DSP Instruction Set Reference", Revision 2.0, chapter 7
+# (program flow instructions) and chapter 8 (opcode types 10, 10a, 11, 18, 19, 20, 26, 30,
+# 31, 36, 37), and the "ADSP-219x/2191 DSP Hardware Reference", Revision 1.1, chapter 3
+# (program sequencer: stack depths and loop operation).
+#
+# This file is included last: it defines the root constructors, which wrap every INSN with
+# the DO UNTIL loop-end logic.
+
+################################################################
+# Sequencer hardware stacks
+################################################################
+
+# The sequencer stacks are modelled as shift registers, entry 0 being the top of the stack.
+# A push copies every entry one place down (the bottom entry is lost on overflow) and a pop
+# copies every entry one place up (the bottom entry is left unchanged).  This needs no
+# indirect register access, so the emulator runs CALL/RTS, DO UNTIL and PUSH/POP exactly
+# while the decompiler sees only copies between fixed registers, which it removes when
+# nothing reads them.
+#
+#   PCS0-PCS32   PC stack, 33 x 24 bits: return addresses
+#   LPB0-LPB7    loop begin stack, 8 x 24 bits: address of the first instruction of a loop
+#   LPE0-LPE7    loop end stack, 8 x 32 bits, laid out as LPSTACKP:LPSTACKA: bits 23-0 the
+#                address of the last instruction of the loop, bit 31 the FOREVER terminator
+#   LPC0-LPC7    loop counter stack, 8 x 16 bits
+#   STS0-STS15   status stack, 16 x 32 bits: MSTAT in bits 31-16, ASTAT in bits 15-0
+#
+# STACKA/STACKP and LPSTACKA/LPSTACKP are the transfer registers of the explicit PUSH and POP
+# instructions (chapter 7, "PC and Status Stack Operation" and "Loop Stacks Operation"):
+# PUSH reads them and POP writes them.  CALL, RTS, RTI, DO UNTIL and loop termination push
+# and pop the stacks without touching them.
+
+define register offset=0x400 size=3 [
+	PCS0 PCS1 PCS2 PCS3 PCS4 PCS5 PCS6 PCS7 PCS8 PCS9 PCS10
+	PCS11 PCS12 PCS13 PCS14 PCS15 PCS16 PCS17 PCS18 PCS19 PCS20 PCS21
+	PCS22 PCS23 PCS24 PCS25 PCS26 PCS27 PCS28 PCS29 PCS30 PCS31 PCS32
+];
+define register offset=0x480 size=3 [ LPB0 LPB1 LPB2 LPB3 LPB4 LPB5 LPB6 LPB7 ];
+define register offset=0x4a0 size=4 [ LPE0 LPE1 LPE2 LPE3 LPE4 LPE5 LPE6 LPE7 ];
+define register offset=0x4c0 size=2 [ LPC0 LPC1 LPC2 LPC3 LPC4 LPC5 LPC6 LPC7 ];
+define register offset=0x4d0 size=4 [
+	STS0 STS1 STS2 STS3 STS4 STS5 STS6 STS7 STS8 STS9 STS10 STS11 STS12 STS13 STS14 STS15
+];
+macro pushPC(v) {
+	PCS32 = PCS31; PCS31 = PCS30; PCS30 = PCS29; PCS29 = PCS28; PCS28 = PCS27; PCS27 = PCS26;
+	PCS26 = PCS25; PCS25 = PCS24; PCS24 = PCS23; PCS23 = PCS22; PCS22 = PCS21; PCS21 = PCS20;
+	PCS20 = PCS19; PCS19 = PCS18; PCS18 = PCS17; PCS17 = PCS16; PCS16 = PCS15; PCS15 = PCS14;
+	PCS14 = PCS13; PCS13 = PCS12; PCS12 = PCS11; PCS11 = PCS10; PCS10 = PCS9; PCS9 = PCS8;
+	PCS8 = PCS7; PCS7 = PCS6; PCS6 = PCS5; PCS5 = PCS4; PCS4 = PCS3; PCS3 = PCS2;
+	PCS2 = PCS1; PCS1 = PCS0;
+	PCS0 = v;
+}
+
+macro popPC(v) {
+	v = PCS0;
+	PCS0 = PCS1; PCS1 = PCS2; PCS2 = PCS3; PCS3 = PCS4; PCS4 = PCS5; PCS5 = PCS6;
+	PCS6 = PCS7; PCS7 = PCS8; PCS8 = PCS9; PCS9 = PCS10; PCS10 = PCS11; PCS11 = PCS12;
+	PCS12 = PCS13; PCS13 = PCS14; PCS14 = PCS15; PCS15 = PCS16; PCS16 = PCS17; PCS17 = PCS18;
+	PCS18 = PCS19; PCS19 = PCS20; PCS20 = PCS21; PCS21 = PCS22; PCS22 = PCS23; PCS23 = PCS24;
+	PCS24 = PCS25; PCS25 = PCS26; PCS26 = PCS27; PCS27 = PCS28; PCS28 = PCS29; PCS29 = PCS30;
+	PCS30 = PCS31; PCS31 = PCS32;
+}
+
+macro pushLoop(b, e, c) {
+	LPB7 = LPB6; LPB6 = LPB5; LPB5 = LPB4; LPB4 = LPB3; LPB3 = LPB2; LPB2 = LPB1;
+	LPB1 = LPB0;
+	LPE7 = LPE6; LPE6 = LPE5; LPE5 = LPE4; LPE4 = LPE3; LPE3 = LPE2; LPE2 = LPE1;
+	LPE1 = LPE0;
+	LPC7 = LPC6; LPC6 = LPC5; LPC5 = LPC4; LPC4 = LPC3; LPC3 = LPC2; LPC2 = LPC1;
+	LPC1 = LPC0;
+	LPB0 = b; LPE0 = e; LPC0 = c;
+}
+
+macro popLoop() {
+	LPB0 = LPB1; LPB1 = LPB2; LPB2 = LPB3; LPB3 = LPB4; LPB4 = LPB5; LPB5 = LPB6;
+	LPB6 = LPB7;
+	LPE0 = LPE1; LPE1 = LPE2; LPE2 = LPE3; LPE3 = LPE4; LPE4 = LPE5; LPE5 = LPE6;
+	LPE6 = LPE7;
+	LPC0 = LPC1; LPC1 = LPC2; LPC2 = LPC3; LPC3 = LPC4; LPC4 = LPC5; LPC5 = LPC6;
+	LPC6 = LPC7;
+}
+
+macro pushSTS(v) {
+	STS15 = STS14; STS14 = STS13; STS13 = STS12; STS12 = STS11; STS11 = STS10; STS10 = STS9;
+	STS9 = STS8; STS8 = STS7; STS7 = STS6; STS6 = STS5; STS5 = STS4; STS4 = STS3;
+	STS3 = STS2; STS2 = STS1; STS1 = STS0;
+	STS0 = v;
+}
+
+macro popSTS(v) {
+	v = STS0;
+	STS0 = STS1; STS1 = STS2; STS2 = STS3; STS3 = STS4; STS4 = STS5; STS5 = STS6;
+	STS6 = STS7; STS7 = STS8; STS8 = STS9; STS9 = STS10; STS10 = STS11; STS11 = STS12;
+	STS12 = STS13; STS13 = STS14; STS14 = STS15;
+}
+
+define pcodeop idle;		# IDLE: wait for an interrupt; the argument is the IDLE value (clock divisor)
+define pcodeop flushCache;	# FLUSH CACHE: invalidate the instruction cache
+
+################################################################
+# Branch targets and return addresses
+################################################################
+
+# Type 10: PC + 13-bit two's complement offset
+Rel13Addr: reloc is rel13 [ reloc = (inst_start + rel13) & 0xffffff; ] { export *[pm]:3 reloc; }
+
+# Type 10a: PC + 16-bit two's complement offset, bits 15-14 in bits 1-0, bits 13-0 in 17-4
+Rel16Addr: reloc is rel2hi & rel14 [ reloc = (inst_start + ((rel2hi << 14) | rel14)) & 0xffffff; ] {
+	export *[pm]:3 reloc;
+}
+
+# Type 36: absolute 24-bit address, bits 23-16 in the first word, bits 15-0 in the second
+Abs24Addr: reloc is addr24hi; w2_23_20=0 & w2_addr16 & w2_3_0=0 [ reloc = (addr24hi << 16) | w2_addr16; ] {
+	export *[pm]:3 reloc;
+}
+
+# Type 19: IJPG supplies address bits 23-16, the index register bits 15-0
+IndAddr: "("^i_d1^")" is g13=0 & i_d1 { local a:3 = (zext(IJPG:1) << 16) | zext(i_d1); export a; }
+IndAddr: "("^i_d2^")" is g13=1 & i_d2 { local a:3 = (zext(IJPG:1) << 16) | zext(i_d2); export a; }
+
+# Return addresses: the next instruction (immediate CALL), the instruction after a two-word
+# LCALL, and the third instruction after a delayed CALL (the two delay slots hold 48 bits:
+# two one-word instructions or one two-word instruction).
+Ret1: reloc is epsilon [ reloc = (inst_start + 1) & 0xffffff; ] { export *[const]:3 reloc; }
+Ret2: reloc is epsilon [ reloc = (inst_start + 2) & 0xffffff; ] { export *[const]:3 reloc; }
+Ret3: reloc is epsilon [ reloc = (inst_start + 3) & 0xffffff; ] { export *[const]:3 reloc; }
+
+# Delayed branches (DB): the two instructions after the branch execute before the target,
+# whether or not a conditional branch is taken.  The slots hold 48 bits: two one-word
+# instructions or one two-word instruction in the first slot.  delayslot() counts bytes
+# (3 per word), so delayslot(4) takes one or two instructions until at least 2 words.
+# The branch condition and an indirect target are evaluated before the delay slots.
+
+################################################################
+# Type 10: [IF cond] JUMP <Reladdr13> [(DB)]
+################################################################
+
+INSN: "IF" Cond "JUMP" Rel13Addr is b23_18=6 & bit17=0 & Cond & Rel13Addr {
+	build Cond;
+	if (Cond != 0) goto Rel13Addr;
+}
+INSN: "JUMP" Rel13Addr is b23_18=6 & bit17=0 & cond=15 & Rel13Addr {
+	goto Rel13Addr;
+}
+INSN: "IF" Cond "JUMP" Rel13Addr "(DB)" is b23_18=6 & bit17=1 & Cond & Rel13Addr {
+	build Cond;
+	local c:1 = Cond;
+	delayslot(4);
+	if (c != 0) goto Rel13Addr;
+}
+INSN: "JUMP" Rel13Addr "(DB)" is b23_18=6 & bit17=1 & cond=15 & Rel13Addr {
+	delayslot(4);
+	goto Rel13Addr;
+}
+
+################################################################
+# Type 10a: JUMP/CALL <Reladdr16> [(DB)]
+################################################################
+
+INSN: "JUMP" Rel16Addr is b23_18=7 & bit3=0 & bit2=0 & Rel16Addr {
+	goto Rel16Addr;
+}
+INSN: "JUMP" Rel16Addr "(DB)" is b23_18=7 & bit3=1 & bit2=0 & Rel16Addr {
+	delayslot(4);
+	goto Rel16Addr;
+}
+INSN: "CALL" Rel16Addr is b23_18=7 & bit3=0 & bit2=1 & Rel16Addr & Ret1 {
+	pushPC(Ret1);
+	call Rel16Addr;
+}
+INSN: "CALL" Rel16Addr "(DB)" is b23_18=7 & bit3=1 & bit2=1 & Rel16Addr & Ret3 {
+	delayslot(4);
+	pushPC(Ret3);
+	call Rel16Addr;
+}
+
+################################################################
+# Type 19: [IF cond] JUMP/CALL (Ireg) [(DB)]
+################################################################
+
+INSN: "IF" Cond7_4 "JUMP" IndAddr is b23_16=0x0b & bit15=0 & bit14=0 & bit12=0 & b11_8=0 & Cond7_4 & IndAddr & b1_0=0 {
+	build Cond7_4;
+	if (Cond7_4 == 0) goto <skip>;
+	goto [IndAddr];
+	<skip>
+}
+INSN: "JUMP" IndAddr is b23_16=0x0b & bit15=0 & bit14=0 & bit12=0 & b11_8=0 & cond7_4=15 & IndAddr & b1_0=0 {
+	goto [IndAddr];
+}
+INSN: "IF" Cond7_4 "CALL" IndAddr is b23_16=0x0b & bit15=0 & bit14=1 & bit12=0 & b11_8=0 & Cond7_4 & IndAddr & b1_0=0 & Ret1 {
+	build Cond7_4;
+	if (Cond7_4 == 0) goto <skip>;
+	pushPC(Ret1);
+	call [IndAddr];
+	<skip>
+}
+INSN: "CALL" IndAddr is b23_16=0x0b & bit15=0 & bit14=1 & bit12=0 & b11_8=0 & cond7_4=15 & IndAddr & b1_0=0 & Ret1 {
+	pushPC(Ret1);
+	call [IndAddr];
+}
+INSN: "IF" Cond7_4 "JUMP" IndAddr "(DB)" is b23_16=0x0b & bit15=1 & bit14=0 & bit12=0 & b11_8=0 & Cond7_4 & IndAddr & b1_0=0 {
+	build Cond7_4;
+	local c:1 = Cond7_4;
+	local t:3 = IndAddr;
+	delayslot(4);
+	if (c == 0) goto <skip>;
+	goto [t];
+	<skip>
+}
+INSN: "JUMP" IndAddr "(DB)" is b23_16=0x0b & bit15=1 & bit14=0 & bit12=0 & b11_8=0 & cond7_4=15 & IndAddr & b1_0=0 {
+	local t:3 = IndAddr;
+	delayslot(4);
+	goto [t];
+}
+INSN: "IF" Cond7_4 "CALL" IndAddr "(DB)" is b23_16=0x0b & bit15=1 & bit14=1 & bit12=0 & b11_8=0 & Cond7_4 & IndAddr & b1_0=0 & Ret3 {
+	build Cond7_4;
+	local c:1 = Cond7_4;
+	local t:3 = IndAddr;
+	delayslot(4);
+	if (c == 0) goto <skip>;
+	pushPC(Ret3);
+	call [t];
+	<skip>
+}
+INSN: "CALL" IndAddr "(DB)" is b23_16=0x0b & bit15=1 & bit14=1 & bit12=0 & b11_8=0 & cond7_4=15 & IndAddr & b1_0=0 & Ret3 {
+	local t:3 = IndAddr;
+	delayslot(4);
+	pushPC(Ret3);
+	call [t];
+}
+
+################################################################
+# Type 20: [IF cond] RTS/RTI [(DB)] [(SS)]
+################################################################
+
+# RTS pops the return address off the PC stack.  RTI also pops the status stack into ASTAT
+# and MSTAT, undoing what interrupt entry pushed (the return address and ASTAT/MSTAT).
+# (SS), RTI only, makes the instruction at the return address raise an emulation
+# single-step interrupt; that has no effect on the program state.
+
+macro popStatus() {
+	local s:4 = 0;
+	popSTS(s);
+	ASTAT = s:2;
+	MSTAT = s(2);
+	unpackASTAT();
+	unpackMSTAT();
+}
+
+RtiSS: ""     is bit13=0 { }
+RtiSS: "(SS)" is bit13=1 { }
+
+INSN: "IF" Cond7_4 "RTS" is b23_16=0x0a & bit15=0 & bit14=0 & bit13=0 & b12_11=0 & b10_8=0 & Cond7_4 & b3_0=0 {
+	build Cond7_4;
+	if (Cond7_4 == 0) goto <skip>;
+	local r:3 = 0;
+	popPC(r);
+	return [r];
+	<skip>
+}
+INSN: "RTS" is b23_16=0x0a & bit15=0 & bit14=0 & bit13=0 & b12_11=0 & b10_8=0 & cond7_4=15 & b3_0=0 {
+	local r:3 = 0;
+	popPC(r);
+	return [r];
+}
+INSN: "IF" Cond7_4 "RTS" "(DB)" is b23_16=0x0a & bit15=1 & bit14=0 & bit13=0 & b12_11=0 & b10_8=0 & Cond7_4 & b3_0=0 {
+	build Cond7_4;
+	local c:1 = Cond7_4;
+	local r:3 = 0;
+	if (c == 0) goto <nopop>;
+	popPC(r);
+	<nopop>
+	delayslot(4);
+	if (c == 0) goto <skip>;
+	return [r];
+	<skip>
+}
+INSN: "RTS" "(DB)" is b23_16=0x0a & bit15=1 & bit14=0 & bit13=0 & b12_11=0 & b10_8=0 & cond7_4=15 & b3_0=0 {
+	local r:3 = 0;
+	popPC(r);
+	delayslot(4);
+	return [r];
+}
+INSN: "IF" Cond7_4 "RTI" RtiSS is b23_16=0x0a & bit15=0 & bit14=1 & RtiSS & b12_11=0 & b10_8=0 & Cond7_4 & b3_0=0 {
+	build Cond7_4;
+	if (Cond7_4 == 0) goto <skip>;
+	local r:3 = 0;
+	popPC(r);
+	popStatus();
+	return [r];
+	<skip>
+}
+INSN: "RTI" RtiSS is b23_16=0x0a & bit15=0 & bit14=1 & RtiSS & b12_11=0 & b10_8=0 & cond7_4=15 & b3_0=0 {
+	local r:3 = 0;
+	popPC(r);
+	popStatus();
+	return [r];
+}
+INSN: "IF" Cond7_4 "RTI" "(DB)" RtiSS is b23_16=0x0a & bit15=1 & bit14=1 & RtiSS & b12_11=0 & b10_8=0 & Cond7_4 & b3_0=0 {
+	build Cond7_4;
+	local c:1 = Cond7_4;
+	local r:3 = 0;
+	if (c == 0) goto <nopop>;
+	popPC(r);
+	popStatus();
+	<nopop>
+	delayslot(4);
+	if (c == 0) goto <skip>;
+	return [r];
+	<skip>
+}
+INSN: "RTI" "(DB)" RtiSS is b23_16=0x0a & bit15=1 & bit14=1 & RtiSS & b12_11=0 & b10_8=0 & cond7_4=15 & b3_0=0 {
+	local r:3 = 0;
+	popPC(r);
+	popStatus();
+	delayslot(4);
+	return [r];
+}
+
+################################################################
+# Type 36: [IF cond] LJUMP/LCALL <Addr24> (two words, absolute address, no delayed form)
+################################################################
+
+INSN: "IF" Cond "LJUMP" Abs24Addr is (b23_16=0x05 & bit15=0 & bit14=0 & bit13=0 & bit12=0 & Cond) ... & Abs24Addr {
+	build Cond;
+	if (Cond != 0) goto Abs24Addr;
+}
+INSN: "LJUMP" Abs24Addr is (b23_16=0x05 & bit15=0 & bit14=0 & bit13=0 & bit12=0 & cond=15) ... & Abs24Addr {
+	goto Abs24Addr;
+}
+INSN: "IF" Cond "LCALL" Abs24Addr is (b23_16=0x05 & bit15=0 & bit14=0 & bit13=0 & bit12=1 & Cond & Ret2) ... & Abs24Addr {
+	build Cond;
+	if (Cond == 0) goto <skip>;
+	pushPC(Ret2);
+	call Abs24Addr;
+	<skip>
+}
+INSN: "LCALL" Abs24Addr is (b23_16=0x05 & bit15=0 & bit14=0 & bit13=0 & bit12=1 & cond=15 & Ret2) ... & Abs24Addr {
+	pushPC(Ret2);
+	call Abs24Addr;
+}
+
+################################################################
+# Type 11: DO <Reladdr12> UNTIL CE/FOREVER
+################################################################
+
+# The loop runs from the instruction after the DO to the instruction at DO + offset (an
+# unsigned 12-bit offset).  The DO pushes the loop begin address, the loop end address with
+# its terminator, and CNTR onto the three loop stacks, and marks the loop's last instruction
+# (context lpend/lpterm/lpoff) so that its root constructor appends the loop-end logic.
+LoopEnd: reloc is rel12 [ reloc = (inst_start + rel12) & 0xffffff; ] { export *[pm]:3 reloc; }
+LoopEndVal: reloc is rel12 [ reloc = (inst_start + rel12) & 0xffffff; ] { export *[const]:4 reloc; }
+
+INSN: "DO" LoopEnd "UNTIL CE" is b23_16=0x16 & rel12 & term=14 & LoopEnd & LoopEndVal & Ret1
+	[ lpend = 1; lpterm = 0; lpoff = rel12;
+	  globalset(LoopEnd, lpend); globalset(LoopEnd, lpterm); globalset(LoopEnd, lpoff); ] {
+	pushLoop(Ret1, LoopEndVal, CNTR);
+}
+INSN: "DO" LoopEnd "UNTIL FOREVER" is b23_16=0x16 & rel12 & term=15 & LoopEnd & LoopEndVal & Ret1
+	[ lpend = 1; lpterm = 1; lpoff = rel12;
+	  globalset(LoopEnd, lpend); globalset(LoopEnd, lpterm); globalset(LoopEnd, lpoff); ] {
+	local e:4 = LoopEndVal | 0x80000000;
+	pushLoop(Ret1, e, CNTR);
+}
+# Offset 0 (outside the documented range 1-4095) would make the DO its own last
+# instruction; decode it without marking a loop end.
+INSN: "DO" LoopEnd "UNTIL CE" is b23_16=0x16 & rel12=0 & term=14 & LoopEnd & LoopEndVal & Ret1 {
+	pushLoop(Ret1, LoopEndVal, CNTR);
+}
+INSN: "DO" LoopEnd "UNTIL FOREVER" is b23_16=0x16 & rel12=0 & term=15 & LoopEnd & LoopEndVal & Ret1 {
+	local e:4 = LoopEndVal | 0x80000000;
+	pushLoop(Ret1, e, CNTR);
+}
+
+################################################################
+# Type 18: ENA/DIS mode list
+################################################################
+
+# Each 2-bit field: 0 = no change, 2 = DIS, 3 = ENA (1 is undefined).  The list prints in
+# field order from bit 0 up (INT, SEC_DAG, SEC_REG, BIT_REV, AV_LATCH, AR_SAT, M_MODE, TIMER),
+# as the assembler's test source does.  ENA/DIS INT sets/clears ICNTL bit 5 (GIE).
+# ModeLeadN prints field N as the first entry of the list, ModeN prints it after a comma.
+
+ModeLead0: "ENA INT"      is mode_int=3 { ICNTL = ICNTL | 0x0020; }
+ModeLead0: "DIS INT"      is mode_int=2 { ICNTL = ICNTL & 0xffdf; }
+ModeLead1: "ENA SEC_DAG"  is mode_sd=3  { SEC_DAG = 1; }
+ModeLead1: "DIS SEC_DAG"  is mode_sd=2  { SEC_DAG = 0; }
+ModeLead2: "ENA SEC_REG"  is mode_sr=3  { SEC_REG = 1; }
+ModeLead2: "DIS SEC_REG"  is mode_sr=2  { SEC_REG = 0; }
+ModeLead3: "ENA BIT_REV"  is mode_br=3  { BIT_REV = 1; }
+ModeLead3: "DIS BIT_REV"  is mode_br=2  { BIT_REV = 0; }
+ModeLead4: "ENA AV_LATCH" is mode_ol=3  { AV_LATCH = 1; }
+ModeLead4: "DIS AV_LATCH" is mode_ol=2  { AV_LATCH = 0; }
+ModeLead5: "ENA AR_SAT"   is mode_as=3  { AR_SAT = 1; }
+ModeLead5: "DIS AR_SAT"   is mode_as=2  { AR_SAT = 0; }
+ModeLead6: "ENA M_MODE"   is mode_mm=3  { M_MODE = 1; }
+ModeLead6: "DIS M_MODE"   is mode_mm=2  { M_MODE = 0; }
+ModeLead7: "ENA TIMER"    is mode_ti=3  { TIMER = 1; }
+ModeLead7: "DIS TIMER"    is mode_ti=2  { TIMER = 0; }
+
+Mode1: ""               is mode_sd=0 { }
+Mode1: ", ENA SEC_DAG"  is mode_sd=3 { SEC_DAG = 1; }
+Mode1: ", DIS SEC_DAG"  is mode_sd=2 { SEC_DAG = 0; }
+Mode2: ""               is mode_sr=0 { }
+Mode2: ", ENA SEC_REG"  is mode_sr=3 { SEC_REG = 1; }
+Mode2: ", DIS SEC_REG"  is mode_sr=2 { SEC_REG = 0; }
+Mode3: ""               is mode_br=0 { }
+Mode3: ", ENA BIT_REV"  is mode_br=3 { BIT_REV = 1; }
+Mode3: ", DIS BIT_REV"  is mode_br=2 { BIT_REV = 0; }
+Mode4: ""               is mode_ol=0 { }
+Mode4: ", ENA AV_LATCH" is mode_ol=3 { AV_LATCH = 1; }
+Mode4: ", DIS AV_LATCH" is mode_ol=2 { AV_LATCH = 0; }
+Mode5: ""               is mode_as=0 { }
+Mode5: ", ENA AR_SAT"   is mode_as=3 { AR_SAT = 1; }
+Mode5: ", DIS AR_SAT"   is mode_as=2 { AR_SAT = 0; }
+Mode6: ""               is mode_mm=0 { }
+Mode6: ", ENA M_MODE"   is mode_mm=3 { M_MODE = 1; }
+Mode6: ", DIS M_MODE"   is mode_mm=2 { M_MODE = 0; }
+Mode7: ""               is mode_ti=0 { }
+Mode7: ", ENA TIMER"    is mode_ti=3 { TIMER = 1; }
+Mode7: ", DIS TIMER"    is mode_ti=2 { TIMER = 0; }
+
+INSN: ModeLead0^Mode1^Mode2^Mode3^Mode4^Mode5^Mode6^Mode7 is b23_16=0x0c & ModeLead0 & Mode1 & Mode2 & Mode3 & Mode4 & Mode5 & Mode6 & Mode7 {
+	build ModeLead0; build Mode1; build Mode2; build Mode3; build Mode4; build Mode5; build Mode6; build Mode7;
+}
+INSN: ModeLead1^Mode2^Mode3^Mode4^Mode5^Mode6^Mode7 is b23_16=0x0c & mode_int=0 & ModeLead1 & Mode2 & Mode3 & Mode4 & Mode5 & Mode6 & Mode7 {
+	build ModeLead1; build Mode2; build Mode3; build Mode4; build Mode5; build Mode6; build Mode7;
+}
+INSN: ModeLead2^Mode3^Mode4^Mode5^Mode6^Mode7 is b23_16=0x0c & mode_int=0 & mode_sd=0 & ModeLead2 & Mode3 & Mode4 & Mode5 & Mode6 & Mode7 {
+	build ModeLead2; build Mode3; build Mode4; build Mode5; build Mode6; build Mode7;
+}
+INSN: ModeLead3^Mode4^Mode5^Mode6^Mode7 is b23_16=0x0c & mode_int=0 & mode_sd=0 & mode_sr=0 & ModeLead3 & Mode4 & Mode5 & Mode6 & Mode7 {
+	build ModeLead3; build Mode4; build Mode5; build Mode6; build Mode7;
+}
+INSN: ModeLead4^Mode5^Mode6^Mode7 is b23_16=0x0c & mode_int=0 & mode_sd=0 & mode_sr=0 & mode_br=0 & ModeLead4 & Mode5 & Mode6 & Mode7 {
+	build ModeLead4; build Mode5; build Mode6; build Mode7;
+}
+INSN: ModeLead5^Mode6^Mode7 is b23_16=0x0c & mode_int=0 & mode_sd=0 & mode_sr=0 & mode_br=0 & mode_ol=0 & ModeLead5 & Mode6 & Mode7 {
+	build ModeLead5; build Mode6; build Mode7;
+}
+INSN: ModeLead6^Mode7 is b23_16=0x0c & mode_int=0 & mode_sd=0 & mode_sr=0 & mode_br=0 & mode_ol=0 & mode_as=0 & ModeLead6 & Mode7 {
+	build ModeLead6; build Mode7;
+}
+INSN: ModeLead7 is b23_16=0x0c & mode_int=0 & mode_sd=0 & mode_sr=0 & mode_br=0 & mode_ol=0 & mode_as=0 & mode_mm=0 & ModeLead7 {
+	build ModeLead7;
+}
+
+################################################################
+# Type 26: PUSH/POP PC, LOOP, STS; FLUSH CACHE
+################################################################
+
+# Fields: PC bits 6-5, LOOP bits 4-3, STS bits 1-0 (0 = none, 2 = PUSH, 3 = POP, 1 undefined),
+# bit 7 = FLUSH CACHE, bit 2 = 0.  Several may share one instruction, e.g.
+# "POP PC, PUSH LOOP, PUSH STS".  All pushes read their source registers before any pop
+# writes STACKA/STACKP; when PC and LOOP are both popped, STACKA/STACKP receive the PC
+# stack entry (chapter 7, "Details (Pop)").
+
+StkLeadPC: "PUSH PC"     is stk_pc=2 { }
+StkLeadPC: "POP PC"      is stk_pc=3 { }
+StkLeadLoop: "PUSH LOOP" is stk_loop=2 { }
+StkLeadLoop: "POP LOOP"  is stk_loop=3 { }
+StkLeadSts: "PUSH STS"   is stk_sts=2 { }
+StkLeadSts: "POP STS"    is stk_sts=3 { }
+StkLeadCache: "FLUSH CACHE" is bit7=1 { }
+
+StkLoop: ""              is stk_loop=0 { }
+StkLoop: ", PUSH LOOP"   is stk_loop=2 { }
+StkLoop: ", POP LOOP"    is stk_loop=3 { }
+StkSts: ""               is stk_sts=0 { }
+StkSts: ", PUSH STS"     is stk_sts=2 { }
+StkSts: ", POP STS"      is stk_sts=3 { }
+StkCache: ""             is bit7=0 { }
+StkCache: ", FLUSH CACHE" is bit7=1 { }
+
+# Semantics, split into a push phase and a pop phase
+PushPC: is stk_pc=2 { local v:3 = (zext(STACKP:1) << 16) | zext(STACKA); pushPC(v); }
+PushPC: is stk_pc { }
+PushLoop: is stk_loop=2 {
+	local b:3 = (zext(STACKP:1) << 16) | zext(STACKA);
+	local e:4 = (zext(LPSTACKP & 0x80ff) << 16) | zext(LPSTACKA);
+	pushLoop(b, e, CNTR);
+}
+PushLoop: is stk_loop { }
+PushSts: is stk_sts=2 {
+	packASTAT();
+	packMSTAT();
+	local v:4 = (zext(MSTAT) << 16) | zext(ASTAT);
+	pushSTS(v);
+}
+PushSts: is stk_sts { }
+PopLoop: is stk_loop=3 {
+	STACKA = LPB0:2;
+	local bp:1 = LPB0(2);
+	STACKP = zext(bp);
+	LPSTACKA = LPE0:2;
+	LPSTACKP = LPE0(2);
+	CNTR = LPC0;
+	popLoop();
+}
+PopLoop: is stk_loop { }
+PopPC: is stk_pc=3 {
+	local v:3 = 0;
+	popPC(v);
+	STACKA = v:2;
+	local vp:1 = v(2);
+	STACKP = zext(vp);
+}
+PopPC: is stk_pc { }
+PopSts: is stk_sts=3 { popStatus(); }
+PopSts: is stk_sts { }
+Flush: is bit7=1 { flushCache(); }
+Flush: is bit7=0 { }
+
+INSN: StkLeadPC^StkLoop^StkSts^StkCache is b23_16=0x04 & b15_8=0 & bit2=0 & StkLeadPC & StkLoop & StkSts & StkCache
+		& PushPC & PushLoop & PushSts & PopLoop & PopPC & PopSts & Flush {
+	build PushPC; build PushLoop; build PushSts; build PopLoop; build PopPC; build PopSts; build Flush;
+}
+INSN: StkLeadLoop^StkSts^StkCache is b23_16=0x04 & b15_8=0 & bit2=0 & stk_pc=0 & StkLeadLoop & StkSts & StkCache
+		& PushLoop & PushSts & PopLoop & PopSts & Flush {
+	build PushLoop; build PushSts; build PopLoop; build PopSts; build Flush;
+}
+INSN: StkLeadSts^StkCache is b23_16=0x04 & b15_8=0 & bit2=0 & stk_pc=0 & stk_loop=0 & StkLeadSts & StkCache
+		& PushSts & PopSts & Flush {
+	build PushSts; build PopSts; build Flush;
+}
+INSN: StkLeadCache is b23_16=0x04 & b15_8=0 & bit2=0 & stk_pc=0 & stk_loop=0 & stk_sts=0 & StkLeadCache {
+	flushCache();
+}
+
+################################################################
+# Type 30: NOP; type 31: IDLE; type 37: SETINT/CLRINT
+################################################################
+
+# Bits 3-0 of NOP (SWCD) are "a nonfunctional value used by ADI tools only".
+INSN: "NOP" is b23_16=0x00 & b15_4=0 { }
+
+# The IDLE value (bits 3-0) defines an internal clock divisor.
+INSN: "IDLE" is b23_16=0x02 & b15_4=0 & idleval=0 { idle(0:1); }
+INSN: "IDLE" "("^idleval^")" is b23_16=0x02 & b15_4=0 & idleval { idle(idleval:1); }
+
+# Set/clear bit n of IRPTL.  An unmasked interrupt latched by SETINT is then serviced;
+# interrupt entry is not an instruction and is not modelled here.
+INSN: "SETINT" intbit is b23_16=0x07 & b15_8=0 & b7_6=0 & bit5=0 & bit4=0 & intbit {
+	local m:2 = 1;
+	IRPTL = IRPTL | (m << intbit);
+}
+INSN: "CLRINT" intbit is b23_16=0x07 & b15_8=0 & b7_6=0 & bit5=1 & bit4=0 & intbit {
+	local m:2 = 1;
+	IRPTL = IRPTL & ~(m << intbit);
+}
+
+################################################################
+# Root constructors and the DO UNTIL loop end
+################################################################
+
+# Address of the first instruction of the loop that ends at this instruction
+LoopTop: reloc is lpoff [ reloc = (inst_start - lpoff + 1) & 0xffffff; ] { export *[pm]:3 reloc; }
+
+:^INSN is lpend=0 & INSN { build INSN; }
+
+# Last instruction of a DO UNTIL CE loop.  After the instruction, the counter on top of the
+# loop counter stack (not CNTR) is decremented and tested: while it is above 0 execution
+# goes back to the top of the loop, otherwise the loop stacks are popped and execution falls
+# through to the next instruction.  CNTR = N therefore runs the loop N times.
+:^INSN is lpend=1 & lpterm=0 & LoopTop & INSN {
+	build INSN;
+	LPC0 = LPC0 - 1;
+	if (LPC0 != 0) goto LoopTop;
+	popLoop();
+}
+
+# Last instruction of a DO UNTIL FOREVER loop: the counter on the stack is still
+# decremented but ignored, and execution always goes back to the top of the loop.
+:^INSN is lpend=1 & lpterm=1 & LoopTop & INSN {
+	build INSN;
+	LPC0 = LPC0 - 1;
+	goto LoopTop;
+}

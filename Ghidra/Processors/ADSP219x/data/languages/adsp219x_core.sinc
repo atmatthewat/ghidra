@@ -1,0 +1,522 @@
+# Analog Devices ADSP-219x (ADSP-2191/2195/2196/2199x) core definitions.
+#
+# Written from the "ADSP-219x DSP Instruction Set Reference", Revision 2.0 (Analog Devices,
+# December 2005): chapter 8 (instruction opcodes), chapters 2-7 (instruction reference) and
+# chapter 1 (registers, status bits, condition codes), and the "ADSP-219x/2191 DSP Hardware
+# Reference", Revision 1.1.
+#
+# Files
+#   adsp219x_core.sinc    spaces, registers, opcode fields, addressing modes, conditions
+#   adsp219x_alu.sinc     ALU instructions and divide primitives
+#   adsp219x_mac.sinc     multiplier/accumulator instructions
+#   adsp219x_shift.sinc   shifter instructions
+#   adsp219x_multi.sinc   multifunction instructions (computation with a data move)
+#   adsp219x_move.sinc    data moves
+#   adsp219x_flow.sinc    program flow, hardware stacks, root constructors
+#
+# Memory model
+#   The ADSP-219x has one unified 24-bit address space (256 pages of 64K words) whose words
+#   are either 24 or 16 bits wide.  Ghidra needs one word size per address space, so the
+#   module splits it by bus:
+#     pm     24-bit words: instruction fetch and PM() (24-bit) data accesses
+#     dm     16-bit words: DM() (16-bit) data accesses
+#     io     16-bit words: IO() peripheral registers, address = IOPG:addr10
+#     sysreg 16-bit words: REG() system control registers
+#   The same word address in pm and dm names the same physical location.
+#
+# Conventions used by every included file
+#   * All instructions are constructors of the INSN table.  The root constructors (flow file)
+#     wrap INSN to add the DO UNTIL loop-end logic, so INSN constructors never use
+#     "goto inst_next"; they branch to a local label at their end instead.
+#   * P-code addresses are word addresses held in 3-byte values.
+#   * The ASTAT flags and MSTAT mode bits are separate 1-byte registers.  The ASTAT and MSTAT
+#     registers are rebuilt from them (packASTAT, packMSTAT) before they are read as a whole
+#     and spread back (unpackASTAT, unpackMSTAT) after they are written as a whole.
+#   * Mode-dependent behaviour (MSTAT M_MODE, AR_SAT, AV_LATCH, BIT_REV, ICNTL BIASRND,
+#     circular buffers) is modelled exactly but without p-code branches, as arithmetic
+#     selects.  The processor specification assumes the reset state at every function entry
+#     (page registers 0, L0-L7 0, modes off), so the selects fold away in the decompiler;
+#     code that sets a mode is decompiled with the value it sets.
+#   * In a multifunction instruction every source is read before any destination is written.
+#
+# Not modelled
+#   * The secondary register sets (MSTAT SEC_REG and SEC_DAG): the mode bits are kept, but
+#     the registers are not swapped.
+#   * Effect latencies of register loads, the SSTAT stack status bits, stack overflow,
+#     interrupt entry, the instruction cache and the IDLE power-down behaviour.
+#   * The width of the memory behind an address: a DM() access is always 16 bits in the dm
+#     space and a PM() access always 24 bits in the pm space.
+#
+# Points on which the manuals are unclear or disagree, and what is modelled
+#   * Counter condition: a DO UNTIL CE loop decrements the counter on the loop stack and
+#     repeats while it is not 0, so CNTR = N gives N passes; IF NOT CE tests CNTR > 1 and
+#     then decrements CNTR.
+#   * Register-to-register moves from the status, PX, page and stack-pointer registers
+#     zero-extend (see the move file).
+#   * A shifter result keeps its real 8-bit SR2; only a load of SR1 or MR1 sign-extends
+#     into SR2 or MR2.
+#   * STACKA/STACKP and LPSTACKA/LPSTACKP are the transfer registers of PUSH and POP only.
+#   * PC-relative targets are the address of the branch instruction plus the offset.
+
+define endian=big;
+define alignment=3;		# one 24-bit instruction word (alignment is counted in bytes)
+
+define space pm       type=ram_space      size=3 wordsize=3 default;
+define space dm       type=ram_space      size=3 wordsize=2;
+define space io       type=ram_space      size=3 wordsize=2;
+define space sysreg   type=ram_space      size=2 wordsize=2;
+define space register type=register_space size=2;
+
+################################################################
+# Registers
+################################################################
+
+# ALU, shifter and bus exchange registers
+define register offset=0x00 size=2 [ AX0 AX1 MX0 MX1 AY0 AY1 MY0 MY1 AR AF SI SE SB PX ];
+
+# Multiplier result MR = MR2:MR1:MR0 and shifter result SR = SR2:SR1:SR0.  Both are 40 bits
+# wide; MR2 and SR2 hold their 8 bits sign-extended to 16, so MR and SR read as signed
+# 48-bit values.
+define register offset=0x20 size=2 [ MR2 MR1 MR0 _ SR2 SR1 SR0 ];
+define register offset=0x20 size=6 [ MR ];
+define register offset=0x28 size=6 [ SR ];
+
+# Data address generators: index, modify, length and base registers
+define register offset=0x40 size=2 [
+	I0 I1 I2 I3 I4 I5 I6 I7
+	M0 M1 M2 M3 M4 M5 M6 M7
+	L0 L1 L2 L3 L4 L5 L6 L7
+	B0 B1 B2 B3 B4 B5 B6 B7
+];
+
+# Status, interrupt, sequencer and page registers
+define register offset=0x80 size=2 [
+	ASTAT MSTAT SSTAT CCODE IMASK IRPTL ICNTL CNTR
+	STACKA STACKP LPSTACKA LPSTACKP
+	DMPG1 DMPG2 IOPG IJPG
+];
+
+define register offset=0xc0 size=3 [ PC ];
+
+# ASTAT bits 0-8 and MSTAT bits 0-6, one byte each
+define register offset=0x100 size=1 [
+	AZ AN AV AC AS AQ MV SS SV
+	SEC_REG BIT_REV AV_LATCH AR_SAT M_MODE TIMER SEC_DAG
+];
+
+# Register offsets 0x400 and above are reserved for the sequencer's hardware stacks (flow file).
+
+# Disassembly context: DO UNTIL marks the last instruction of its loop
+define register offset=0x200 size=4 [ contextreg ];
+define context contextreg
+	lpend  = (0,0)   noflow		# this instruction is the last one of a DO UNTIL loop
+	lpterm = (1,1)   noflow		# 0 = UNTIL CE, 1 = FOREVER
+	lpoff  = (2,13)  noflow		# the DO's 12-bit offset: loop top = this address - lpoff + 1
+;
+
+################################################################
+# Instruction word
+################################################################
+
+define token ins(24)
+	w24      = (0,23)
+
+	# opcode prefixes
+	b23_22   = (22,23)
+	b23_21   = (21,23)
+	b23_20   = (20,23)
+	b23_19   = (19,23)
+	b23_18   = (18,23)
+	b23_17   = (17,23)
+	b23_16   = (16,23)
+	b23_15   = (15,23)
+	b23_14   = (14,23)
+	b23_13   = (13,23)
+	b23_12   = (12,23)
+	b23_11   = (11,23)
+	b23_8    = (8,23)
+	b23_4    = (4,23)
+
+	# single bits
+	bit20    = (20,20)
+	bit19    = (19,19)
+	bit18    = (18,18)
+	bit17    = (17,17)
+	bit16    = (16,16)
+	bit15    = (15,15)
+	bit14    = (14,14)
+	bit13    = (13,13)
+	bit12    = (12,12)
+	bit11    = (11,11)
+	bit10    = (10,10)
+	bit9     = (9,9)
+	bit8     = (8,8)
+	bit7     = (7,7)
+	bit6     = (6,6)
+	bit5     = (5,5)
+	bit4     = (4,4)
+	bit3     = (3,3)
+	bit2     = (2,2)
+	bit1     = (1,1)
+	bit0     = (0,0)
+
+	# generic ranges, for constraints
+	b19_4    = (4,19)
+	b17_13   = (13,17)
+	b15_12   = (12,15)
+	b15_8    = (8,15)
+	b15_4    = (4,15)
+	b14_13   = (13,14)
+	b12_11   = (11,12)
+	b11_8    = (8,11)
+	b11_4    = (4,11)
+	b10_8    = (8,10)
+	b9_8     = (8,9)
+	b7_0     = (0,7)
+	b7_6     = (6,7)
+	b7_4     = (4,7)
+	b5_4     = (4,5)
+	b3_0     = (0,3)
+	b3_2     = (2,3)
+	b1_0     = (0,1)
+
+	# named single-bit fields
+	g20      = (20,20)	# DAG select, type 4
+	d20      = (20,20)	# direction, type 3 (1 = write)
+	d19      = (19,19)	# direction, type 4
+	z18      = (18,18)	# 0 = result register (AR, MR), 1 = feedback register (AF, SR)
+	g16      = (16,16)	# DAG select, type 12
+	u16      = (16,16)	# type 29: 1 = postmodify with update, 0 = premodify
+	ms15     = (15,15)	# type 32: 0 = DM (16 bit), 1 = PM (24 bit)
+	u14      = (14,14)	# type 32: 1 = postmodify with update, 0 = premodify
+	g13      = (13,13)	# DAG select, types 19, 21, 21a, 22, 22a, 29, 32, 32a
+	d12      = (12,12)	# direction, types 29, 32, 34, 35
+	y0flag   = (12,12)	# type 9a: 1 = y operand is 0
+	d11      = (11,11)	# direction, type 12
+
+	# computation fields
+	amf      = (13,17)	# ALU/MAC function; amf >= 16 is an ALU function
+	yop      = (11,12)
+	alu_yop  = (11,12)
+	mac_yop  = (11,12)
+	yy       = (11,12)	# type 9 constant, bit position high part
+	xop      = (8,10)
+	alu_xop  = (8,10)
+	mac_xop  = (8,10)
+	sh_xop   = (8,10)
+	cc       = (6,7)	# type 9 constant, bit position low part
+	bo       = (4,5)	# type 9 form: 0 = xop/yop, 1 = constant, 3 = inverted constant, 2 = type 9a
+	sf       = (12,15)	# shifter function
+	xreg     = (8,11)	# register-file x operand (types 9a, 14, 15, 16)
+	yreg     = (0,3)	# register-file y operand (type 9a)
+	exp8s    = (0,7) signed	# type 15 shift count
+
+	# register fields: group 0 (Dreg), 1, 2 and 3 at bits 7-4 and 3-0
+	dreg7_4  = (4,7)
+	dreg3_0  = (0,3)
+	g1reg7_4 = (4,7)
+	g1reg3_0 = (0,3)
+	g2reg7_4 = (4,7)
+	g2reg3_0 = (0,3)
+	g3reg7_4 = (4,7)
+	g3reg3_0 = (0,3)
+	drgp     = (10,11)	# type 17 destination register group
+	srgp     = (8,9)	# type 17 source register group
+	rgp      = (8,9)	# types 32, 32a register group
+	irmr3_0  = (0,3)	# type 3: I0-I7, M0-M7
+	dru      = (14,15)	# type 29: Dreg code bits 3-2
+	drl_a    = (0,1)	# type 29: Dreg code bits 1-0 when dru = 0
+	drl_b    = (0,1)	#   when dru = 1
+	drl_c    = (0,1)	#   when dru = 2
+	drl_d    = (0,1)	#   when dru = 3
+
+	# type 1 fields
+	pd       = (20,21)
+	dd       = (18,19)
+	pmi      = (6,7)
+	pml      = (6,7)
+	pmb      = (6,7)
+	pmm      = (4,5)
+
+	# DAG fields: index (with its length and base register) and modify, for DAG1 and DAG2
+	i_d1     = (2,3)
+	l_d1     = (2,3)
+	b_d1     = (2,3)
+	m_d1     = (0,1)
+	i_d2     = (2,3)
+	l_d2     = (2,3)
+	b_d2     = (2,3)
+	m_d2     = (0,1)
+
+	# immediates and addresses
+	data16   = (4,19)
+	data16s  = (4,19) signed
+	addr16   = (4,19)
+	data12   = (4,15)
+	data12s  = (4,15) signed
+	rel13    = (4,16) signed	# type 10
+	rel14    = (4,17)		# type 10a, low 14 bits
+	rel2hi   = (0,1) signed		# type 10a, high 2 bits
+	rel12    = (4,15)		# type 11
+	imm8     = (4,11)
+	imm8s    = (4,11) signed
+	ioaddr_hi = (13,14)		# type 34
+	ioaddr_lo = (4,11)
+	sysaddr  = (4,11)		# type 35
+	addr24hi = (4,11)		# type 36, first word
+	cond     = (0,3)
+	cond7_4  = (4,7)		# types 19 and 20
+	term     = (0,3)		# type 11: 14 = UNTIL CE, 15 = FOREVER
+
+	# type 18 mode control: 0 = no change, 2 = DIS, 3 = ENA
+	mode_ti  = (14,15)
+	mode_mm  = (12,13)
+	mode_as  = (10,11)
+	mode_ol  = (8,9)
+	mode_br  = (6,7)
+	mode_sr  = (4,5)
+	mode_sd  = (2,3)
+	mode_int = (0,1)
+
+	# type 26 stack control: 0 = none, 2 = PUSH, 3 = POP
+	stk_pc   = (5,6)
+	stk_loop = (3,4)
+	stk_sts  = (0,1)
+
+	intbit   = (0,3)		# type 37
+	idleval  = (0,3)		# type 31
+;
+
+# Second word of the two-word instructions (types 22, 22a, 36)
+define token ins2(24)
+	w2_24    = (0,23)
+	w2_hi8   = (12,19)	# types 22 and 22a: data bits 15-8 (type 22) or 23-16 (type 22a)
+	w2_lo8   = (0,7)	# type 22a: data bits 7-0
+	w2_addr16 = (4,19)	# type 36: address bits 15-0
+	w2_23_20 = (20,23)
+	w2_11_8  = (8,11)
+	w2_3_0   = (0,3)
+;
+
+attach variables [ dreg7_4 dreg3_0 xreg yreg ] [
+	AX0 AX1 MX0 MX1 AY0 AY1 MY0 MY1 MR2 SR2 AR SI MR1 SR1 MR0 SR0
+];
+attach variables [ g1reg7_4 g1reg3_0 ] [
+	I0 I1 I2 I3 M0 M1 M2 M3 L0 L1 L2 L3 IMASK IRPTL ICNTL STACKA
+];
+attach variables [ g2reg7_4 g2reg3_0 ] [
+	I4 I5 I6 I7 M4 M5 M6 M7 L4 L5 L6 L7 _ _ CNTR LPSTACKA
+];
+attach variables [ g3reg7_4 g3reg3_0 ] [
+	ASTAT MSTAT SSTAT LPSTACKP CCODE SE SB PX DMPG1 DMPG2 IOPG IJPG _ _ _ STACKP
+];
+attach variables [ irmr3_0 ] [ I0 I1 I2 I3 I4 I5 I6 I7 M0 M1 M2 M3 M4 M5 M6 M7 ];
+
+attach variables [ alu_xop ] [ AX0 AX1 AR MR0 MR1 MR2 SR0 SR1 ];
+attach variables [ mac_xop ] [ MX0 MX1 AR MR0 MR1 MR2 SR0 SR1 ];
+attach variables [ sh_xop  ] [ SI  SR2 AR MR0 MR1 MR2 SR0 SR1 ];
+attach variables [ alu_yop ] [ AY0 AY1 AF _ ];
+attach variables [ mac_yop ] [ MY0 MY1 SR1 _ ];
+
+attach variables [ dd drl_a ] [ AX0 AX1 MX0 MX1 ];
+attach variables [ pd drl_b ] [ AY0 AY1 MY0 MY1 ];
+attach variables [ drl_c ] [ MR2 SR2 AR SI ];
+attach variables [ drl_d ] [ MR1 SR1 MR0 SR0 ];
+
+attach variables [ i_d1 ] [ I0 I1 I2 I3 ];
+attach variables [ l_d1 ] [ L0 L1 L2 L3 ];
+attach variables [ b_d1 ] [ B0 B1 B2 B3 ];
+attach variables [ m_d1 ] [ M0 M1 M2 M3 ];
+attach variables [ i_d2 pmi ] [ I4 I5 I6 I7 ];
+attach variables [ l_d2 pml ] [ L4 L5 L6 L7 ];
+attach variables [ b_d2 pmb ] [ B4 B5 B6 B7 ];
+attach variables [ m_d2 pmm ] [ M4 M5 M6 M7 ];
+
+################################################################
+# Status register packing
+################################################################
+
+macro packASTAT() {
+	ASTAT = zext(AZ) | (zext(AN) << 1) | (zext(AV) << 2) | (zext(AC) << 3) | (zext(AS) << 4)
+	      | (zext(AQ) << 5) | (zext(MV) << 6) | (zext(SS) << 7) | (zext(SV) << 8);
+}
+
+macro unpackASTAT() {
+	AZ = ASTAT[0,1]; AN = ASTAT[1,1]; AV = ASTAT[2,1]; AC = ASTAT[3,1]; AS = ASTAT[4,1];
+	AQ = ASTAT[5,1]; MV = ASTAT[6,1]; SS = ASTAT[7,1]; SV = ASTAT[8,1];
+	ASTAT = ASTAT & 0x01ff;
+}
+
+macro packMSTAT() {
+	MSTAT = zext(SEC_REG) | (zext(BIT_REV) << 1) | (zext(AV_LATCH) << 2) | (zext(AR_SAT) << 3)
+	      | (zext(M_MODE) << 4) | (zext(TIMER) << 5) | (zext(SEC_DAG) << 6);
+}
+
+macro unpackMSTAT() {
+	SEC_REG = MSTAT[0,1]; BIT_REV = MSTAT[1,1]; AV_LATCH = MSTAT[2,1]; AR_SAT = MSTAT[3,1];
+	M_MODE = MSTAT[4,1]; TIMER = MSTAT[5,1]; SEC_DAG = MSTAT[6,1];
+	MSTAT = MSTAT & 0x007f;
+}
+
+################################################################
+# Data address generators
+################################################################
+
+# 24-bit address of a DAG1 access: page DMPG1, with the index bits reversed when MSTAT
+# BIT_REV is set (bit reversal applies to DAG1 only).  Written without branches: a p-code
+# branch that folds away leaves an "unreachable block" warning in every decompiled function.
+macro dag1Addr(a, ix) {
+	local v:2 = ix;
+	local r:2 = ((v & 0x5555) << 1) | ((v >> 1) & 0x5555);
+	r = ((r & 0x3333) << 2) | ((r >> 2) & 0x3333);
+	r = ((r & 0x0f0f) << 4) | ((r >> 4) & 0x0f0f);
+	r = (r << 8) | (r >> 8);
+	local sel:2 = zext(BIT_REV != 0) * 0xffff;
+	v = (r & sel) | (v & ~sel);
+	a = (zext(DMPG1) << 16) | zext(v);
+}
+
+# 24-bit address of a DAG2 access: page DMPG2
+macro dag2Addr(a, ix) {
+	local v:2 = ix;
+	a = (zext(DMPG2) << 16) | zext(v);
+}
+
+# Postmodify: ireg = ireg + m, wrapped into the circular buffer [breg, breg + lreg) when lreg
+# is not 0.  m is a 2-byte value.  Stepping past the end subtracts the length and stepping
+# below the base adds it; with lreg = 0 (linear addressing) both corrections are 0.
+macro dagNext(ireg, m, lreg, breg) {
+	local nxt:2 = ireg + m;
+	local over:1 = (m s>= 0) && (nxt >= (breg + lreg));
+	local under:1 = (m s< 0) && (nxt < breg);
+	ireg = nxt + zext(under) * lreg - zext(over) * lreg;
+}
+
+# Each addressing subtable exports the 24-bit word address of the access as a 3-byte value.
+# The reader or writer dereferences it: *[dm]:2 for a 16-bit access, *[pm]:3 for a 24-bit one.
+# The postmodify forms also update the index register; the exported address is the one
+# from before the update.
+
+# (Ireg += Mreg), DAG selected by bit 13
+PostMod13: "("^i_d1 "+=" m_d1^")" is g13=0 & i_d1 & m_d1 & l_d1 & b_d1 {
+	local a:3 = 0; dag1Addr(a, i_d1); local m:2 = m_d1; dagNext(i_d1, m, l_d1, b_d1); export a;
+}
+PostMod13: "("^i_d2 "+=" m_d2^")" is g13=1 & i_d2 & m_d2 & l_d2 & b_d2 {
+	local a:3 = 0; dag2Addr(a, i_d2); local m:2 = m_d2; dagNext(i_d2, m, l_d2, b_d2); export a;
+}
+
+# (Ireg + Mreg), premodify without update, DAG selected by bit 13
+PreMod13: "("^i_d1 "+" m_d1^")" is g13=0 & i_d1 & m_d1 {
+	local a:3 = 0; local s:2 = i_d1 + m_d1; dag1Addr(a, s); export a;
+}
+PreMod13: "("^i_d2 "+" m_d2^")" is g13=1 & i_d2 & m_d2 {
+	local a:3 = 0; local s:2 = i_d2 + m_d2; dag2Addr(a, s); export a;
+}
+
+# (Ireg += imm8), DAG selected by bit 13
+PostModImm13: "("^i_d1 "+=" imm8s^")" is g13=0 & i_d1 & imm8s & l_d1 & b_d1 {
+	local a:3 = 0; dag1Addr(a, i_d1); local m:2 = imm8s; dagNext(i_d1, m, l_d1, b_d1); export a;
+}
+PostModImm13: "("^i_d2 "+=" imm8s^")" is g13=1 & i_d2 & imm8s & l_d2 & b_d2 {
+	local a:3 = 0; dag2Addr(a, i_d2); local m:2 = imm8s; dagNext(i_d2, m, l_d2, b_d2); export a;
+}
+
+# (Ireg + imm8), premodify without update, DAG selected by bit 13
+PreModImm13: "("^i_d1 "+" imm8s^")" is g13=0 & i_d1 & imm8s {
+	local a:3 = 0; local s:2 = i_d1 + imm8s; dag1Addr(a, s); export a;
+}
+PreModImm13: "("^i_d2 "+" imm8s^")" is g13=1 & i_d2 & imm8s {
+	local a:3 = 0; local s:2 = i_d2 + imm8s; dag2Addr(a, s); export a;
+}
+
+# (Ireg += Mreg), DAG selected by bit 20 (type 4)
+PostMod20: "("^i_d1 "+=" m_d1^")" is g20=0 & i_d1 & m_d1 & l_d1 & b_d1 {
+	local a:3 = 0; dag1Addr(a, i_d1); local m:2 = m_d1; dagNext(i_d1, m, l_d1, b_d1); export a;
+}
+PostMod20: "("^i_d2 "+=" m_d2^")" is g20=1 & i_d2 & m_d2 & l_d2 & b_d2 {
+	local a:3 = 0; dag2Addr(a, i_d2); local m:2 = m_d2; dagNext(i_d2, m, l_d2, b_d2); export a;
+}
+
+# (Ireg += Mreg), DAG selected by bit 16 (type 12)
+PostMod16: "("^i_d1 "+=" m_d1^")" is g16=0 & i_d1 & m_d1 & l_d1 & b_d1 {
+	local a:3 = 0; dag1Addr(a, i_d1); local m:2 = m_d1; dagNext(i_d1, m, l_d1, b_d1); export a;
+}
+PostMod16: "("^i_d2 "+=" m_d2^")" is g16=1 & i_d2 & m_d2 & l_d2 & b_d2 {
+	local a:3 = 0; dag2Addr(a, i_d2); local m:2 = m_d2; dagNext(i_d2, m, l_d2, b_d2); export a;
+}
+
+# Type 1 dual read: DM through DAG1 (bits 3-0), PM through DAG2 (bits 7-4)
+PostModDM1: "("^i_d1 "+=" m_d1^")" is i_d1 & m_d1 & l_d1 & b_d1 {
+	local a:3 = 0; dag1Addr(a, i_d1); local m:2 = m_d1; dagNext(i_d1, m, l_d1, b_d1); export a;
+}
+PostModPM1: "("^pmi "+=" pmm^")" is pmi & pmm & pml & pmb {
+	local a:3 = 0; dag2Addr(a, pmi); local m:2 = pmm; dagNext(pmi, m, pml, pmb); export a;
+}
+
+################################################################
+# Data register write fix-ups
+################################################################
+
+# Run after a data move writes the Dreg named by the field: MR2 and SR2 keep 8 bits
+# (sign-extended), and a load of MR1 or SR1 sign-extends into MR2 or SR2.
+DregFix7_4: is dreg7_4=8  { MR2 = sext(MR2:1); }
+DregFix7_4: is dreg7_4=9  { SR2 = sext(SR2:1); }
+DregFix7_4: is dreg7_4=12 { MR2 = MR1 s>> 15; }
+DregFix7_4: is dreg7_4=13 { SR2 = SR1 s>> 15; }
+DregFix7_4: is dreg7_4    { }
+
+DregFix3_0: is dreg3_0=8  { MR2 = sext(MR2:1); }
+DregFix3_0: is dreg3_0=9  { SR2 = sext(SR2:1); }
+DregFix3_0: is dreg3_0=12 { MR2 = MR1 s>> 15; }
+DregFix3_0: is dreg3_0=13 { SR2 = SR1 s>> 15; }
+DregFix3_0: is dreg3_0    { }
+
+################################################################
+# Conditions
+################################################################
+
+# State of the flag pin (or other source) that CCODE selects for SWCOND
+define pcodeop pfTest;
+
+macro swcond(c) {
+	local is8:1 = (CCODE == 8);
+	local is9:1 = (CCODE == 9);
+	local other:1 = pfTest(CCODE);
+	c = (is8 & AS) | (is9 & SV) | (!is8 & !is9 & (other != 0));
+}
+
+# Cond exports a 1-byte truth value for condition codes 0-14.  Code 15 (TRUE) has no entry:
+# instructions give the unconditional form its own constructor.  NOT CE tests the counter
+# for a value above 1 and then decrements it.
+Cond: "EQ"         is cond=0  { local c:1 = AZ; export c; }
+Cond: "NE"         is cond=1  { local c:1 = !AZ; export c; }
+Cond: "GT"         is cond=2  { local c:1 = !((AN ^ AV) | AZ); export c; }
+Cond: "LE"         is cond=3  { local c:1 = (AN ^ AV) | AZ; export c; }
+Cond: "LT"         is cond=4  { local c:1 = AN ^ AV; export c; }
+Cond: "GE"         is cond=5  { local c:1 = !(AN ^ AV); export c; }
+Cond: "AV"         is cond=6  { local c:1 = AV; export c; }
+Cond: "NOT AV"     is cond=7  { local c:1 = !AV; export c; }
+Cond: "AC"         is cond=8  { local c:1 = AC; export c; }
+Cond: "NOT AC"     is cond=9  { local c:1 = !AC; export c; }
+Cond: "SWCOND"     is cond=10 { local c:1 = 0; swcond(c); export c; }
+Cond: "NOT SWCOND" is cond=11 { local c:1 = 0; swcond(c); c = !c; export c; }
+Cond: "MV"         is cond=12 { local c:1 = MV; export c; }
+Cond: "NOT MV"     is cond=13 { local c:1 = !MV; export c; }
+Cond: "NOT CE"     is cond=14 { local c:1 = CNTR > 1; CNTR = CNTR - 1; export c; }
+
+# The same conditions at bits 7-4 (types 19 and 20)
+Cond7_4: "EQ"         is cond7_4=0  { local c:1 = AZ; export c; }
+Cond7_4: "NE"         is cond7_4=1  { local c:1 = !AZ; export c; }
+Cond7_4: "GT"         is cond7_4=2  { local c:1 = !((AN ^ AV) | AZ); export c; }
+Cond7_4: "LE"         is cond7_4=3  { local c:1 = (AN ^ AV) | AZ; export c; }
+Cond7_4: "LT"         is cond7_4=4  { local c:1 = AN ^ AV; export c; }
+Cond7_4: "GE"         is cond7_4=5  { local c:1 = !(AN ^ AV); export c; }
+Cond7_4: "AV"         is cond7_4=6  { local c:1 = AV; export c; }
+Cond7_4: "NOT AV"     is cond7_4=7  { local c:1 = !AV; export c; }
+Cond7_4: "AC"         is cond7_4=8  { local c:1 = AC; export c; }
+Cond7_4: "NOT AC"     is cond7_4=9  { local c:1 = !AC; export c; }
+Cond7_4: "SWCOND"     is cond7_4=10 { local c:1 = 0; swcond(c); export c; }
+Cond7_4: "NOT SWCOND" is cond7_4=11 { local c:1 = 0; swcond(c); c = !c; export c; }
+Cond7_4: "MV"         is cond7_4=12 { local c:1 = MV; export c; }
+Cond7_4: "NOT MV"     is cond7_4=13 { local c:1 = !MV; export c; }
+Cond7_4: "NOT CE"     is cond7_4=14 { local c:1 = CNTR > 1; CNTR = CNTR - 1; export c; }

@@ -1,0 +1,131 @@
+# ADSP-219x multifunction instructions: a computation combined with a data move in one word
+# (instruction types 1, 4, 8, 12 and 14; manual chapter 5).
+#
+# Every source is read before any destination is written, so the move's source value is
+# taken before the computation runs and its destination is written after it:
+# "AR = AX0 + AY0, DM(I0 += M1) = AR" stores the old AR.
+#
+# The computation tables come from the ALU, multiplier and shifter files:
+#   AluR, MacR    restricted xop/yop operands, result register chosen by the Z bit
+#   AluR1, MacR1  the same for type 1, which has no Z bit (results go to AR or MR)
+#   ShiftR        shifter operation with a restricted x operand (type 12)
+#   ShiftF        shifter operation with a register-file x operand (type 14)
+
+Comp: AluR is bit17=1 & AluR { build AluR; }
+Comp: MacR is bit17=0 & MacR { build MacR; }
+
+Comp1: AluR1 is bit17=1 & AluR1 { build AluR1; }
+Comp1: MacR1 is bit17=0 & MacR1 { build MacR1; }
+
+################################################################
+# Type 1: compute with dual memory read
+#   <ALU|MAC>, Xreg = DM(Ia += Mb), Yreg = PM(Ic += Md)
+# The DM read uses DAG1 and is 16 bits wide; the PM read uses DAG2, is 24 bits wide and
+# leaves the low 8 bits in PX.
+################################################################
+
+INSN: Comp1^"," dd "=" "DM"^PostModDM1^", "^pd "=" "PM"^PostModPM1
+		is b23_22=3 & Comp1 & dd & pd & PostModDM1 & PostModPM1 {
+	local dv:2 = *[dm]:2 PostModDM1;
+	local pv:3 = *[pm]:3 PostModPM1;
+	build Comp1;
+	dd = dv;
+	pd = pv(1);
+	PX = zext(pv:1);
+}
+
+# AMF = 0: dual memory read only
+INSN: dd "=" "DM"^PostModDM1^", "^pd "=" "PM"^PostModPM1
+		is b23_22=3 & amf=0 & dd & pd & PostModDM1 & PostModPM1 {
+	local dv:2 = *[dm]:2 PostModDM1;
+	local pv:3 = *[pm]:3 PostModPM1;
+	dd = dv;
+	pd = pv(1);
+	PX = zext(pv:1);
+}
+
+################################################################
+# Type 4: compute with memory read or write
+#   <ALU|MAC>, Dreg = DM(Ia += Mb)        <ALU|MAC>, DM(Ia += Mb) = Dreg
+################################################################
+
+INSN: Comp^"," dreg7_4 "=" "DM"^PostMod20
+		is b23_21=3 & d19=0 & Comp & dreg7_4 & PostMod20 & DregFix7_4 {
+	local v:2 = *[dm]:2 PostMod20;
+	build Comp;
+	dreg7_4 = v;
+	build DregFix7_4;
+}
+
+INSN: Comp^"," "DM"^PostMod20 "=" dreg7_4
+		is b23_21=3 & d19=1 & Comp & dreg7_4 & PostMod20 {
+	local v:2 = dreg7_4;
+	build Comp;
+	*[dm]:2 PostMod20 = v;
+}
+
+# AMF = 0: the move alone
+INSN: dreg7_4 "=" "DM"^PostMod20
+		is b23_21=3 & d19=0 & amf=0 & dreg7_4 & PostMod20 & DregFix7_4 {
+	dreg7_4 = *[dm]:2 PostMod20;
+	build DregFix7_4;
+}
+
+INSN: "DM"^PostMod20 "=" dreg7_4
+		is b23_21=3 & d19=1 & amf=0 & dreg7_4 & PostMod20 {
+	*[dm]:2 PostMod20 = dreg7_4;
+}
+
+################################################################
+# Type 8: compute with register-to-register move
+#   <ALU|MAC>, Dreg = Dreg
+# The status-only form "NONE = <compute>" (bits 7-0 = 0xAA) is in the ALU and multiplier files.
+################################################################
+
+INSN: Comp^"," dreg7_4 "=" dreg3_0
+		is b23_19=5 & Comp & dreg7_4 & dreg3_0 & DregFix7_4 {
+	local v:2 = dreg3_0;
+	build Comp;
+	dreg7_4 = v;
+	build DregFix7_4;
+}
+
+# AMF = 0: the move alone
+INSN: dreg7_4 "=" dreg3_0
+		is b23_19=5 & amf=0 & dreg7_4 & dreg3_0 & DregFix7_4 {
+	dreg7_4 = dreg3_0;
+	build DregFix7_4;
+}
+
+################################################################
+# Type 12: shift with memory read or write
+#   <SHIFT>, Dreg = DM(Ia += Mb)          <SHIFT>, DM(Ia += Mb) = Dreg
+################################################################
+
+INSN: ShiftR^"," dreg7_4 "=" "DM"^PostMod16
+		is b23_17=9 & d11=0 & ShiftR & dreg7_4 & PostMod16 & DregFix7_4 {
+	local v:2 = *[dm]:2 PostMod16;
+	build ShiftR;
+	dreg7_4 = v;
+	build DregFix7_4;
+}
+
+INSN: ShiftR^"," "DM"^PostMod16 "=" dreg7_4
+		is b23_17=9 & d11=1 & ShiftR & dreg7_4 & PostMod16 {
+	local v:2 = dreg7_4;
+	build ShiftR;
+	*[dm]:2 PostMod16 = v;
+}
+
+################################################################
+# Type 14: shift with register-to-register move
+#   <SHIFT>, Dreg = Dreg
+################################################################
+
+INSN: ShiftF^"," dreg7_4 "=" dreg3_0
+		is b23_16=0x14 & ShiftF & dreg7_4 & dreg3_0 & DregFix7_4 {
+	local v:2 = dreg3_0;
+	build ShiftF;
+	dreg7_4 = v;
+	build DregFix7_4;
+}
