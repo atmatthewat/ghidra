@@ -20,6 +20,10 @@ apply plugin: 'eclipse'
 
 eclipse.project.name = 'Processors ADSP219x'
 
+sleighCompileOptions = [
+	'-l'
+]
+
 dependencies {
 	api project(':Base')
 }

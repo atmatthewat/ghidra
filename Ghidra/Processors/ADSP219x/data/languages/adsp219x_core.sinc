@@ -154,8 +154,6 @@ define context contextreg
 ################################################################
 
 define token ins(24)
-	w24      = (0,23)
-
 	# opcode prefixes
 	b23_22   = (22,23)
 	b23_21   = (21,23)
@@ -166,51 +164,33 @@ define token ins(24)
 	b23_16   = (16,23)
 	b23_15   = (15,23)
 	b23_14   = (14,23)
-	b23_13   = (13,23)
 	b23_12   = (12,23)
-	b23_11   = (11,23)
-	b23_8    = (8,23)
-	b23_4    = (4,23)
 
 	# single bits
-	bit20    = (20,20)
-	bit19    = (19,19)
-	bit18    = (18,18)
 	bit17    = (17,17)
-	bit16    = (16,16)
 	bit15    = (15,15)
 	bit14    = (14,14)
 	bit13    = (13,13)
 	bit12    = (12,12)
 	bit11    = (11,11)
 	bit10    = (10,10)
-	bit9     = (9,9)
-	bit8     = (8,8)
 	bit7     = (7,7)
-	bit6     = (6,6)
 	bit5     = (5,5)
 	bit4     = (4,4)
 	bit3     = (3,3)
 	bit2     = (2,2)
-	bit1     = (1,1)
-	bit0     = (0,0)
 
 	# generic ranges, for constraints
-	b19_4    = (4,19)
-	b17_13   = (13,17)
 	b15_12   = (12,15)
 	b15_8    = (8,15)
 	b15_4    = (4,15)
 	b14_13   = (13,14)
 	b12_11   = (11,12)
 	b11_8    = (8,11)
-	b11_4    = (4,11)
 	b10_8    = (8,10)
-	b9_8     = (8,9)
 	b7_0     = (0,7)
 	b7_6     = (6,7)
 	b7_4     = (4,7)
-	b5_4     = (4,5)
 	b3_0     = (0,3)
 	b3_2     = (2,3)
 	b1_0     = (0,1)
@@ -285,10 +265,8 @@ define token ins(24)
 
 	# immediates and addresses
 	data16   = (4,19)
-	data16s  = (4,19) signed
 	addr16   = (4,19)
 	data12   = (4,15)
-	data12s  = (4,15) signed
 	rel13    = (4,16) signed	# type 10
 	rel14    = (4,17)		# type 10a, low 14 bits
 	rel2hi   = (0,1) signed		# type 10a, high 2 bits
@@ -324,7 +302,6 @@ define token ins(24)
 
 # Second word of the two-word instructions (types 22, 22a, 36)
 define token ins2(24)
-	w2_24    = (0,23)
 	w2_hi8   = (12,19)	# types 22 and 22a: data bits 15-8 (type 22) or 23-16 (type 22a)
 	w2_lo8   = (0,7)	# type 22a: data bits 7-0
 	w2_addr16 = (4,19)	# type 36: address bits 15-0
