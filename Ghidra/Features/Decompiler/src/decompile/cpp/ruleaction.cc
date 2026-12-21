@@ -7012,9 +7012,11 @@ bool RulePtraddUndo::undoPtrsubChain(PcodeOp *op,Funcdata &data)
   if (baseVn->isFree()) return false;
   Datatype *dt = baseVn->getTypeReadFacing(ptrsub);
   if (dt->getMetatype() != TYPE_PTR) return false;
+  uint4 wordSize = ((TypePointer *)dt)->getWordSize();
   dt = ((TypePointer *)dt)->getPtrTo();
   uintb val  = (indexvn->getOffset() * op->getIn(2)->getOffset() + offset) & calc_mask(vn->getSize());
-  if (dt->getAlignSize() == 0 || val < dt->getAlignSize()) {	// Does adding the PTRADD extend past the base data-type
+  offset = AddrSpace::addressToByte(offset,wordSize);		// Data-type offsets are in bytes
+  if (dt->getAlignSize() == 0 || AddrSpace::addressToByte(val,wordSize) < dt->getAlignSize()) {	// Does adding the PTRADD extend past the base data-type
     while(dt != (Datatype *)0) {
       if (dt->getMetatype() == TYPE_ARRAY) return false;
       if (dt->getMetatype() == TYPE_UNION) return false;
