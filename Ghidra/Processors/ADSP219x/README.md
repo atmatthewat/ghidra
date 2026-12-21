@@ -31,6 +31,25 @@ the multiplier in integer mode and CCODE = 8. Code that sets any of these is ana
 the values it sets; hand-written code with other conventions may need the register values
 set at function entry.
 
+## Shared function entry and exit routines
+
+Some code built with VisualDSP++ sets up and tears down stack frames in shared routines
+instead of in each function. A function then starts with
+
+    SI = <negative frame size>
+    CALL <entry routine>
+
+or with a call to a second entry point one instruction earlier that sets `SI = 0`, and ends
+with a jump to an exit routine. The entry routine starts with `POP PC`, `AY0 = STACKA`,
+`AX0 = STACKP`, `DM(I4 += M5) = I5, I5 = I4`; the exit routine starts with `I6 = I5`,
+`MODIFY (I6 += M5)`, `STACKA = DM(I6 += M5)`. Because the frame pointer is set inside the
+routine, the decompiler shows the locals of such functions as offsets from an unknown I5.
+
+The compiler specification has three call fixups for this: `visualdsp_frame_enter`,
+`visualdsp_frame_enter_0` (the entry point that clears SI) and `visualdsp_frame_exit`. After
+auto-analysis, open Edit Function on each routine and select its call fixup. Selecting them
+before auto-analysis keeps some switch tables from being recovered.
+
 The memory model, the conventions shared by the instruction files, what is not modelled and
 the points on which the manuals are unclear are described at the top of
 `data/languages/adsp219x_core.sinc`.

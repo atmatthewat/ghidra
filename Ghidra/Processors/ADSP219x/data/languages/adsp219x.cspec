@@ -68,4 +68,58 @@
       </unaffected>
     </prototype>
   </default_proto>
+
+  <!-- Call fixups for the shared function entry and exit routines found in code built with
+       VisualDSP++.  A function loads its (negative) frame size into SI and calls the entry
+       routine, or calls a second entry point that first clears SI; it leaves with a jump to
+       the exit routine.  The routines have no fixed address or symbol, so the fixups name no
+       target: select them for the routines with Edit Function, after auto-analysis.  The
+       README shows how to recognize the routines.
+       The entry routine also moves the caller's return address from the PC stack to the
+       frame and saves I2, I3, I7, M0, M2 and M4; the exit routine undoes both.  The fixups
+       leave these out, as they do not show in the decompiled code. -->
+  <callfixup name="visualdsp_frame_enter">
+    <pcode>
+      <body><![CDATA[
+      local link:3 = segment(DMPG2, I4);
+      *[dm]:2 link = I5;
+      I5 = I4;
+      I4 = I4 + SI - 10;
+      M6 = SI;
+      local o1:2 = I5 + 1;
+      local p1:3 = segment(DMPG2, o1);
+      AX0 = *[dm]:2 p1;
+      local o2:2 = I5 + 2;
+      local p2:3 = segment(DMPG2, o2);
+      AY0 = *[dm]:2 p2;
+      ]]></body>
+    </pcode>
+  </callfixup>
+  <callfixup name="visualdsp_frame_enter_0">
+    <pcode>
+      <body><![CDATA[
+      SI = 0;
+      local link:3 = segment(DMPG2, I4);
+      *[dm]:2 link = I5;
+      I5 = I4;
+      I4 = I4 - 10;
+      M6 = 0;
+      local o1:2 = I5 + 1;
+      local p1:3 = segment(DMPG2, o1);
+      AX0 = *[dm]:2 p1;
+      local o2:2 = I5 + 2;
+      local p2:3 = segment(DMPG2, o2);
+      AY0 = *[dm]:2 p2;
+      ]]></body>
+    </pcode>
+  </callfixup>
+  <callfixup name="visualdsp_frame_exit">
+    <pcode>
+      <body><![CDATA[
+      I4 = I5;
+      local link:3 = segment(DMPG2, I5);
+      I5 = *[dm]:2 link;
+      ]]></body>
+    </pcode>
+  </callfixup>
 </compiler_spec>
