@@ -349,17 +349,25 @@ INSN: "LCALL" Abs24Addr is (b23_16=0x05 & bit15=0 & bit14=0 & bit13=0 & bit12=1 
 # unsigned 12-bit offset).  The DO pushes the loop begin address, the loop end address with
 # its terminator, and CNTR onto the three loop stacks, and marks the loop's last instruction
 # (context lpend/lpterm/lpoff) so that its root constructor appends the loop-end logic.
+# When the last instruction has two words, the loop end address is that of its second word:
+# the DO therefore also marks the address before the loop end (context lp2end/lp2term/lp2off),
+# which only a two-word instruction reads.
 LoopEnd: reloc is rel12 [ reloc = (inst_start + rel12) & 0xffffff; ] { export *[pm]:3 reloc; }
+LoopEnd2: reloc is rel12 [ reloc = (inst_start + rel12 - 1) & 0xffffff; ] { export *[pm]:3 reloc; }
 LoopEndVal: reloc is rel12 [ reloc = (inst_start + rel12) & 0xffffff; ] { export *[const]:4 reloc; }
 
-INSN: "DO" LoopEnd "UNTIL CE" is b23_16=0x16 & rel12 & term=14 & LoopEnd & LoopEndVal & Ret1
+INSN: "DO" LoopEnd "UNTIL CE" is b23_16=0x16 & rel12 & term=14 & LoopEnd & LoopEnd2 & LoopEndVal & Ret1
 	[ lpend = 1; lpterm = 0; lpoff = rel12;
-	  globalset(LoopEnd, lpend); globalset(LoopEnd, lpterm); globalset(LoopEnd, lpoff); ] {
+	  globalset(LoopEnd, lpend); globalset(LoopEnd, lpterm); globalset(LoopEnd, lpoff);
+	  lp2end = 1; lp2term = 0; lp2off = rel12 - 1;
+	  globalset(LoopEnd2, lp2end); globalset(LoopEnd2, lp2term); globalset(LoopEnd2, lp2off); ] {
 	pushLoop(Ret1, LoopEndVal, CNTR);
 }
-INSN: "DO" LoopEnd "UNTIL FOREVER" is b23_16=0x16 & rel12 & term=15 & LoopEnd & LoopEndVal & Ret1
+INSN: "DO" LoopEnd "UNTIL FOREVER" is b23_16=0x16 & rel12 & term=15 & LoopEnd & LoopEnd2 & LoopEndVal & Ret1
 	[ lpend = 1; lpterm = 1; lpoff = rel12;
-	  globalset(LoopEnd, lpend); globalset(LoopEnd, lpterm); globalset(LoopEnd, lpoff); ] {
+	  globalset(LoopEnd, lpend); globalset(LoopEnd, lpterm); globalset(LoopEnd, lpoff);
+	  lp2end = 1; lp2term = 1; lp2off = rel12 - 1;
+	  globalset(LoopEnd2, lp2end); globalset(LoopEnd2, lp2term); globalset(LoopEnd2, lp2off); ] {
 	local e:4 = LoopEndVal | 0x80000000;
 	pushLoop(Ret1, e, CNTR);
 }
@@ -587,5 +595,12 @@ LoopTail: is this_end=1 & this_term=1 & LoopTop {
 
 :^INSN is INSN & LoopTail [ this_end = lpend; this_term = lpterm; this_off = lpoff; ] {
 	build INSN;
+	build LoopTail;
+}
+
+# The two-word data writes (types 22 and 22a) take the marks a DO leaves at the address
+# before its loop end.
+:^INSN2 is INSN2 & LoopTail [ this_end = lp2end; this_term = lp2term; this_off = lp2off; ] {
+	build INSN2;
 	build LoopTail;
 }

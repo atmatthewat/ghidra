@@ -231,14 +231,17 @@ INSN: "MODIFY" PostModImm13 is b23_15=0x002 & bit14=0 & bit12=0 & b1_0=0 & PostM
 # Types 22, 22a: indirect write of immediate data (two words)
 ################################################################
 
-INSN: "DM"^PostMod13 "=" d16 is (b23_14=0x01e & bit12=0 & imm8 & PostMod13) ;
+# These are constructors of INSN2, whose root constructor (flow file) reads the loop-end
+# marks meant for a two-word instruction.
+
+INSN2: "DM"^PostMod13 "=" d16 is (b23_14=0x01e & bit12=0 & imm8 & PostMod13) ;
 		(w2_23_20=0 & w2_hi8 & w2_11_8=0 & w2_lo8=0)
 		[ d16 = (w2_hi8 << 8) | imm8; ] {
 	local v:2 = d16;
 	*[dm]:2 PostMod13 = v;
 }
 
-INSN: "PM"^PostMod13PM "=" d24^":24" is (b23_14=0x01f & bit12=0 & imm8 & PostMod13PM) ;
+INSN2: "PM"^PostMod13PM "=" d24^":24" is (b23_14=0x01f & bit12=0 & imm8 & PostMod13PM) ;
 		(w2_23_20=0 & w2_hi8 & w2_11_8=0 & w2_lo8)
 		[ d24 = (w2_hi8 << 16) | (imm8 << 8) | w2_lo8; ] {
 	local v:3 = d24;

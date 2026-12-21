@@ -81,6 +81,8 @@
 #   disassembled.  If the loop body was disassembled before its DO (for example by starting
 #   disassembly inside the loop), clear and re-disassemble the loop so that its last
 #   instruction gets the loop-back branch.
+#   The loop end address of a DO is the address of the last word of the loop's last
+#   instruction: for the two-word data writes (types 22 and 22a) it is the second word.
 
 define endian=big;
 define alignment=3;		# one 24-bit instruction word (alignment is counted in bytes)
@@ -136,7 +138,7 @@ define register offset=0x100 size=1 [
 # Register offsets 0x400 and above are reserved for the sequencer's hardware stacks (flow file).
 
 # Disassembly context: DO UNTIL marks the last instruction of its loop
-define register offset=0x200 size=4 [ contextreg ];
+define register offset=0x200 size=8 [ contextreg ];
 define context contextreg
 	lpend  = (0,0)   noflow		# this instruction is the last one of a DO UNTIL loop
 	lpterm = (1,1)   noflow		# 0 = UNTIL CE, 1 = FOREVER
@@ -147,6 +149,12 @@ define context contextreg
 	this_end  = (14,14) noflow
 	this_term = (15,15) noflow
 	this_off  = (16,27) noflow
+	# The same marks for a two-word last instruction.  The loop end address is that of the
+	# instruction's second word, so the DO also sets these one address earlier (with the
+	# offset reduced by one); only two-word instructions read them.
+	lp2end  = (28,28) noflow
+	lp2term = (29,29) noflow
+	lp2off  = (30,41) noflow
 ;
 
 ################################################################
