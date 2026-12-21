@@ -73,8 +73,8 @@
        VisualDSP++.  A function loads its (negative) frame size into SI and calls the entry
        routine, or calls a second entry point that first clears SI; it leaves with a jump to
        the exit routine.  The routines have no fixed address or symbol, so the fixups name no
-       target: select them for the routines with Edit Function, after auto-analysis.  The
-       README shows how to recognize the routines.
+       target: select them for the routines with Edit Function.  The README shows how to
+       recognize the routines.
        The entry routine also moves the caller's return address from the PC stack to the
        frame and saves I2, I3, I7, M0, M2 and M4; the exit routine undoes both.  The fixups
        leave these out, as they do not show in the decompiled code. -->

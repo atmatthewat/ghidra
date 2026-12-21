@@ -84,10 +84,14 @@ macro aluSBC(x, y, v) {
 	aluFinish(r, ov, v);
 }
 
+# The overflow of Y + 1, Y - 1 and -Y is written with scarry and sborrow, as for X + Y and
+# X - Y: the decompiler turns a test of AN and AV after them into a signed comparison only
+# when it finds these operators (AF = AX1 - 1; IF LT JUMP ... is "AX1 < 1").
+
 # Y + 1
 macro aluINC(y, v) {
 	local r:2 = y + 1;
-	local ov:1 = (y == 0x7fff);
+	local ov:1 = scarry(y, 1:2);
 	AC = (y == 0xffff);
 	aluFinish(r, ov, v);
 }
@@ -95,7 +99,7 @@ macro aluINC(y, v) {
 # Y - 1 (Y + 0xFFFF: carry unless Y = 0)
 macro aluDEC(y, v) {
 	local r:2 = y - 1;
-	local ov:1 = (y == 0x8000);
+	local ov:1 = sborrow(y, 1:2);
 	AC = (y != 0);
 	aluFinish(r, ov, v);
 }
@@ -103,7 +107,7 @@ macro aluDEC(y, v) {
 # -Y (0 - Y)
 macro aluNEG(y, v) {
 	local r:2 = -y;
-	local ov:1 = (y == 0x8000);
+	local ov:1 = sborrow(0:2, y);
 	AC = (y == 0);
 	aluFinish(r, ov, v);
 }

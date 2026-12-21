@@ -22,6 +22,12 @@ loader, one block per memory space: three bytes per word, most significant byte 
 the three bytes of a 24-bit word in another order have to be converted first. The interrupt
 vector table starts at `pm:000000`, one vector every 0x20 words.
 
+A `dm` block that holds RAM needs write permission. The binary loader sets it; a block
+created by a script or in the Memory Map without it is read-only, and the decompiler takes
+the contents of read-only memory as constants: variables are replaced by the values in the
+dump, code that tests them is dropped as unreachable, and switch statements indexed by them
+are not recovered.
+
 ## Assumptions made for analysis
 
 The processor specification assumes the reset state at every function entry: page
@@ -46,9 +52,8 @@ with a jump to an exit routine. The entry routine starts with `POP PC`, `AY0 = S
 routine, the decompiler shows the locals of such functions as offsets from an unknown I5.
 
 The compiler specification has three call fixups for this: `visualdsp_frame_enter`,
-`visualdsp_frame_enter_0` (the entry point that clears SI) and `visualdsp_frame_exit`. After
-auto-analysis, open Edit Function on each routine and select its call fixup. Selecting them
-before auto-analysis keeps some switch tables from being recovered.
+`visualdsp_frame_enter_0` (the entry point that clears SI) and `visualdsp_frame_exit`. Open
+Edit Function on each routine and select its call fixup.
 
 The memory model, the conventions shared by the instruction files, what is not modelled and
 the points on which the manuals are unclear are described at the top of
