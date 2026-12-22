@@ -65,6 +65,7 @@
         <register name="L4"/><register name="L5"/><register name="L6"/><register name="L7"/>
         <register name="SEC_REG"/><register name="SEC_DAG"/><register name="BIT_REV"/>
         <register name="AR_SAT"/><register name="AV_LATCH"/><register name="M_MODE"/>
+        <register name="BIASRND"/>
       </unaffected>
     </prototype>
   </default_proto>

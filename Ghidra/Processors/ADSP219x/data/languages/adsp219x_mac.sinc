@@ -19,7 +19,7 @@
 #   * The product is added to or subtracted from the accumulator in a 40-bit adder.
 #   * RND adds 0x8000 (bit 15); when the low 16 bits of the sum are then 0 (the value
 #     before rounding had MR0 = 0x8000) and ICNTL BIASRND (bit 7) is 0, bit 16 is cleared
-#     (unbiased rounding).
+#     (unbiased rounding).  The bit is read from its copy, the BIASRND register.
 #   * The 40-bit result is stored sign-extended in the 48-bit MR or SR register.
 #   * MV (or SV) is set when the upper nine bits of the 40-bit result are not all equal,
 #     that is when the result does not fit in 32 signed bits.  No other flag changes.
@@ -41,7 +41,7 @@ macro macProd(p, x, y) {
 # Round at bit 15, biased or unbiased per ICNTL BIASRND (bit 7).
 macro macRound(t) {
 	t = t + 0x8000;
-	local tie:1 = ((t & 0xffff) == 0) && ((ICNTL & 0x80) == 0);
+	local tie:1 = ((t & 0xffff) == 0) && (BIASRND == 0);
 	local m:6 = zext(tie) << 16;
 	t = t & ~m;
 }

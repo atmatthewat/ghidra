@@ -38,6 +38,8 @@
 #   * The ASTAT flags and MSTAT mode bits are separate 1-byte registers.  The ASTAT and MSTAT
 #     registers are rebuilt from them (packASTAT, packMSTAT) before they are read as a whole
 #     and spread back (unpackASTAT, unpackMSTAT) after they are written as a whole.
+#   * BIASRND is a 1-byte copy of ICNTL bit 7, the rounding mode of the multiplier.  Every
+#     load of ICNTL sets it and rounding reads it; ICNTL itself keeps all 16 bits.
 #   * Mode-dependent behaviour (MSTAT M_MODE, AR_SAT, AV_LATCH, BIT_REV, ICNTL BIASRND,
 #     circular buffers) is modelled exactly but without p-code branches, as arithmetic
 #     selects.  The processor specification assumes the reset state at every function entry
@@ -129,10 +131,11 @@ define register offset=0xc0 size=3 [ PC ];
 # volatile.
 define register offset=0xc8 size=2 [ PF ];
 
-# ASTAT bits 0-8 and MSTAT bits 0-6, one byte each
+# ASTAT bits 0-8, MSTAT bits 0-6 and the copy of ICNTL bit 7, one byte each
 define register offset=0x100 size=1 [
 	AZ AN AV AC AS AQ MV SS SV
 	SEC_REG BIT_REV AV_LATCH AR_SAT M_MODE TIMER SEC_DAG
+	BIASRND
 ];
 
 # Register offsets 0x400 and above are reserved for the sequencer's hardware stacks (flow file).

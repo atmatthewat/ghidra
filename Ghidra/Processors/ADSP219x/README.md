@@ -31,11 +31,16 @@ are not recovered.
 ## Assumptions made for analysis
 
 The processor specification assumes the reset state at every function entry: page
-registers 0, circular buffering off (L0-L7 = 0), bit-reversed addressing, ALU saturation and
-the AV latch off. The compiler specification adds what compiled C/C++ code relies on: M5 = -1,
-the multiplier in integer mode and CCODE = 8. Code that sets any of these is analysed with
-the values it sets; hand-written code with other conventions may need the register values
-set at function entry.
+registers 0, circular buffering off (L0-L7 = 0), bit-reversed addressing, ALU saturation,
+the AV latch and biased rounding off. The compiler specification adds what compiled C/C++
+code relies on: M5 = -1, the multiplier in integer mode and CCODE = 8. Code that sets any of
+these is analysed with the values it sets; hand-written code with other conventions may need
+the register values set at function entry.
+
+The ASTAT flags and the MSTAT mode bits are registers of their own (`AZ`, `AN`, ...,
+`AR_SAT`, `M_MODE`, ...), and so is the rounding mode bit of ICNTL (`BIASRND`). To set one
+of them at a function entry, set that register; a value set for ASTAT, MSTAT or ICNTL as a
+whole does not reach them.
 
 ## Shared function entry and exit routines
 

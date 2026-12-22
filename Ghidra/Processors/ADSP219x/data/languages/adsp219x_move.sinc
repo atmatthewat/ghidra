@@ -17,8 +17,8 @@
 #               register write, as the stack status bits are not modelled.
 #   G<g>F<pos>  fix-up to build right after the destination was written: short registers
 #               keep only their valid bits, ASTAT/MSTAT are spread into their bit registers,
-#               MR2/SR2 keep 8 bits sign-extended and a load of MR1/SR1 sign-extends into
-#               MR2/SR2.
+#               ICNTL bit 7 is copied to BIASRND, MR2/SR2 keep 8 bits sign-extended and a
+#               load of MR1/SR1 sign-extends into MR2/SR2.
 #   G<g>R<pos>  source: prints the register and exports its value; ASTAT and MSTAT are
 #               packed first.  Short registers are exported zero-extended (their unused bits
 #               are always 0).
@@ -35,10 +35,13 @@ G0R30: dreg3_0 is dreg3_0 { export dreg3_0; }
 
 # ---- group 1: I0-I3 M0-M3 L0-L3 IMASK IRPTL ICNTL STACKA, all 16 bits ----
 G1W74: g1reg7_4 is g1reg7_4 { export g1reg7_4; }
+G1F74: is g1reg7_4=14 { BIASRND = ICNTL[7,1]; }
 G1F74: is g1reg7_4 { }
 G1R74: g1reg7_4 is g1reg7_4 { export g1reg7_4; }
 
 G1W30: g1reg3_0 is g1reg3_0 { export g1reg3_0; }
+G1F30: is g1reg3_0=14 { BIASRND = ICNTL[7,1]; }
+G1F30: is g1reg3_0 { }
 G1R30: g1reg3_0 is g1reg3_0 { export g1reg3_0; }
 
 # ---- group 2: I4-I7 M4-M7 L4-L7 (12, 13 reserved) CNTR LPSTACKA, all 16 bits ----
@@ -180,8 +183,9 @@ INSN: G0W30 "=" data16 is b23_20=4 & G0W30 & G0F30 & data16 {
 	build G0F30;
 }
 
-INSN: G1W30 "=" data16 is b23_20=5 & G1W30 & data16 {
+INSN: G1W30 "=" data16 is b23_20=5 & G1W30 & G1F30 & data16 {
 	G1W30 = data16;
+	build G1F30;
 }
 
 INSN: G2W30 "=" data16 is b23_20=3 & G2W30 & data16 {
